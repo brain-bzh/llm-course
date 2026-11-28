@@ -363,6 +363,15 @@ the full causal matrix across all \(T+N_{\text{new}}\) key columns.
   <figcaption>With \(T\) cached tokens, new queries use rows \(T,\ldots,T+N_{\text{new}}-1\) of the causal mask across all \(T+N_{\text{new}}\) keys.</figcaption>
 </figure>
 
+!!! tip "Interactive KV Cache & Chunked Prefill Lab"
+    Step through naive decoding, standard prefill + decode, and chunked prefill
+    with a live causal attention mask, position offsets, and an interactive
+    0-based mask-bug toggle. Compare MHA, GQA-8, MLA, and MQA memory footprints,
+    then switch tabs to explore PagedAttention, continuous batching, and
+    TTFT/ITL operating curves.
+
+    [:material-play-circle-outline: Launch KV Cache & Serving Lab](../demos/continuous-batching.html#kv-cache){ .md-button .md-button--primary target="_blank" }
+
 For a single unpadded sequence, a new query at the end may attend to every
 cached key, so no triangular mask is needed inside the \(1\times T\) row.
 Batched variable-length sequences still need metadata or masks that prevent:
@@ -501,5 +510,6 @@ cached-versus-uncached throughput across context lengths.
 ---
 
 [:material-file-pdf-box: View Lecture Slides (PDF)](../slides/09-kv-cache.pdf){ .md-button target="_blank" }
+[:material-play-circle-outline: KV Cache & Serving Lab](../demos/continuous-batching.html#kv-cache){ .md-button target="_blank" }
 [:material-code-tags: Practical Companion Guide](../companion/09-kv-cache.md){ .md-button .md-button--primary }
 

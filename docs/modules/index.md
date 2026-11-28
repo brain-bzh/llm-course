@@ -139,7 +139,7 @@ decode is often bandwidth-bound.
 **Prove:** cached and uncached logits agree and the benchmark separates prefill
 from per-token decode.
 
-[Open the module page →](09-kv-cache.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/09-kv-cache.pdf){ target="_blank" }
+[Open the module page →](09-kv-cache.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/09-kv-cache.pdf){ target="_blank" } · [KV cache & chunked prefill :material-play-circle-outline:](../demos/continuous-batching.html#kv-cache){ target="_blank" }
 
 ## 10. Serving systems
 
@@ -150,7 +150,7 @@ caching and scheduling.
 
 **Observe:** measure time to first token (TTFT), inter-token latency (ITL), throughput saturation, and queue delays under open-loop and closed-loop workloads.
 
-[Open the module page →](10-serving.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/10-serving.pdf){ target="_blank" } · [Interactive simulator :material-play-circle-outline:](../demos/continuous-batching.html){ target="_blank" }
+[Open the module page →](10-serving.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/10-serving.pdf){ target="_blank" } · [Serving simulator :material-play-circle-outline:](../demos/continuous-batching.html#serving){ target="_blank" }
 
 ## 11. Frontier architectures
 

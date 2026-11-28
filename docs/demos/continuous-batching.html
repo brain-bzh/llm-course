@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Continuous Batching &amp; PagedAttention Lab · Training and Scaling Language Models</title>
+  <title>KV Cache, Chunked Prefill &amp; Serving Lab · Training and Scaling Language Models</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -30,7 +30,9 @@
       --sb-wait: #e6edf2;
       --sb-idle: #dbe5eb;
       --sb-warn: #e27120;
+      --sb-warn-soft: #fce8dc;
       --sb-free: #e9f0f4;
+      --sb-cached: #c7d9e8;
       --sb-shadow: 0 12px 36px -24px rgba(19, 62, 91, 0.35);
       --sb-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       --sb-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -55,7 +57,9 @@
       --sb-wait: #203542;
       --sb-idle: #233946;
       --sb-warn: #ff9b50;
+      --sb-warn-soft: #4a2a16;
       --sb-free: #172d3b;
+      --sb-cached: #2d4c68;
       --sb-shadow: 0 12px 36px -18px rgba(0, 0, 0, 0.65);
     }
 
@@ -78,12 +82,16 @@
         --sb-wait: #203542;
         --sb-idle: #233946;
         --sb-warn: #ff9b50;
+        --sb-warn-soft: #4a2a16;
         --sb-free: #172d3b;
+        --sb-cached: #2d4c68;
         --sb-shadow: 0 12px 36px -18px rgba(0, 0, 0, 0.65);
       }
     }
 
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
 
     body {
       margin: 0;
@@ -97,8 +105,16 @@
       line-height: 1.5;
     }
 
-    button, input { font: inherit; color: inherit; }
-    #sb-lab { max-width: 1180px; margin: 0 auto; }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+
+    #sb-lab {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
 
     .sb-nav-bar {
       display: flex;
@@ -109,11 +125,28 @@
       font-size: 12px;
     }
 
-    .sb-breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--sb-muted); font-weight: 650; }
-    .sb-breadcrumb a { color: var(--sb-accent); text-decoration: none; }
-    .sb-breadcrumb a:hover { text-decoration: underline; }
+    .sb-breadcrumb {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      color: var(--sb-muted);
+      font-weight: 650;
+    }
 
-    .sb-theme-toggle, .sb-icon-btn, .sb-tab {
+    .sb-breadcrumb a {
+      color: var(--sb-accent);
+      text-decoration: none;
+    }
+
+    .sb-breadcrumb a:hover {
+      text-decoration: underline;
+    }
+
+    .sb-theme-toggle,
+    .sb-icon-btn,
+    .sb-tab,
+    .sb-mode-btn {
       border: 1px solid var(--sb-line);
       background: var(--sb-shell);
       border-radius: 7px;
@@ -121,13 +154,31 @@
       transition: border-color .15s, background .15s, transform .15s;
     }
 
-    .sb-theme-toggle { padding: 5px 10px; font-size: 11px; font-weight: 700; white-space: nowrap; }
-    .sb-theme-toggle:hover, .sb-icon-btn:hover, .sb-tab:hover { border-color: var(--sb-accent); }
-    .sb-shell { background: var(--sb-panel); border: 1px solid var(--sb-line); border-radius: var(--sb-radius); box-shadow: var(--sb-shadow); overflow: hidden; }
+    .sb-theme-toggle {
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .sb-theme-toggle:hover,
+    .sb-icon-btn:hover,
+    .sb-tab:hover,
+    .sb-mode-btn:hover {
+      border-color: var(--sb-accent);
+    }
+
+    .sb-shell {
+      background: var(--sb-panel);
+      border: 1px solid var(--sb-line);
+      border-radius: var(--sb-radius);
+      box-shadow: var(--sb-shadow);
+      overflow: hidden;
+    }
 
     .sb-head {
       position: relative;
-      padding: 24px 26px 20px;
+      padding: 22px 26px 18px;
       border-bottom: 1px solid var(--sb-line);
       background:
         linear-gradient(115deg, color-mix(in srgb, var(--sb-accent) 8%, transparent), transparent 42%),
@@ -146,9 +197,71 @@
       border-radius: 50%;
     }
 
-    .sb-badge { color: var(--sb-accent); font-size: 10px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 5px; }
-    h1.sb-title { position: relative; z-index: 1; margin: 0 0 7px; color: var(--sb-heading); font-size: clamp(21px, 3vw, 27px); line-height: 1.2; letter-spacing: -.025em; }
-    .sb-sub { position: relative; z-index: 1; max-width: 880px; margin: 0; color: var(--sb-muted); font-size: 13px; }
+    .sb-badge {
+      color: var(--sb-accent);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+      margin-bottom: 5px;
+    }
+
+    h1.sb-title {
+      position: relative;
+      z-index: 1;
+      margin: 0 0 7px;
+      color: var(--sb-heading);
+      font-size: clamp(20px, 2.8vw, 26px);
+      line-height: 1.2;
+      letter-spacing: -.025em;
+    }
+
+    .sb-sub {
+      position: relative;
+      z-index: 1;
+      max-width: 860px;
+      margin: 0;
+      color: var(--sb-muted);
+      font-size: 13px;
+    }
+
+    .sb-mode-switch {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      margin-top: 14px;
+      border: 1px solid var(--sb-line);
+      border-radius: 10px;
+      background: var(--sb-panel);
+      position: relative;
+      z-index: 1;
+    }
+
+    .sb-mode-btn {
+      padding: 7px 14px;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--sb-muted);
+    }
+
+    .sb-mode-btn[aria-selected="true"] {
+      color: white;
+      background: var(--sb-primary);
+      border-color: var(--sb-primary);
+    }
+
+    [data-theme="dark"] .sb-mode-btn[aria-selected="true"] {
+      color: #07151c;
+      background: var(--sb-accent);
+      border-color: var(--sb-accent);
+    }
+
+    .sb-view[hidden] {
+      display: none;
+    }
 
     .sb-controls {
       display: grid;
@@ -158,7 +271,12 @@
       border-bottom: 1px solid var(--sb-line);
     }
 
-    .sb-control-title, .sb-control label {
+    .sb-controls.is-kv {
+      grid-template-columns: 1.25fr 1.25fr .85fr .85fr .85fr 1.05fr;
+    }
+
+    .sb-control-title,
+    .sb-control label {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
@@ -171,12 +289,47 @@
       text-transform: uppercase;
     }
 
-    .sb-control label span { color: var(--sb-heading); font-family: var(--sb-mono); letter-spacing: 0; }
-    .sb-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
-    .sb-tab { padding: 6px 9px; font-size: 11px; font-weight: 700; }
-    .sb-tab[aria-pressed="true"] { color: white; background: var(--sb-primary); border-color: var(--sb-primary); }
-    [data-theme="dark"] .sb-tab[aria-pressed="true"] { color: #07151c; background: var(--sb-accent); border-color: var(--sb-accent); }
-    input[type="range"] { width: 100%; accent-color: var(--sb-accent); cursor: pointer; }
+    .sb-control label span {
+      color: var(--sb-heading);
+      font-family: var(--sb-mono);
+      letter-spacing: 0;
+    }
+
+    .sb-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .sb-tab {
+      padding: 6px 9px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .sb-tab[aria-pressed="true"] {
+      color: white;
+      background: var(--sb-primary);
+      border-color: var(--sb-primary);
+    }
+
+    [data-theme="dark"] .sb-tab[aria-pressed="true"] {
+      color: #07151c;
+      background: var(--sb-accent);
+      border-color: var(--sb-accent);
+    }
+
+    .sb-tab.is-warn[aria-pressed="true"] {
+      background: var(--sb-warn);
+      border-color: var(--sb-warn);
+      color: white;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--sb-accent);
+      cursor: pointer;
+    }
 
     .sb-story {
       display: grid;
@@ -189,29 +342,397 @@
       font-size: 12px;
     }
 
-    .sb-story-icon { width: 23px; height: 23px; display: grid; place-items: center; color: var(--sb-accent); border: 1px solid var(--sb-line); border-radius: 50%; font-weight: 800; }
-    .sb-story strong { color: var(--sb-heading); }
-    .sb-story span { color: var(--sb-muted); }
-    .sb-model-pill { color: var(--sb-muted); font: 10px var(--sb-mono); border: 1px solid var(--sb-line); border-radius: 99px; padding: 4px 8px; white-space: nowrap; }
+    .sb-story-icon {
+      width: 23px;
+      height: 23px;
+      display: grid;
+      place-items: center;
+      color: var(--sb-accent);
+      border: 1px solid var(--sb-line);
+      border-radius: 50%;
+      font-weight: 800;
+    }
 
-    .sb-metrics { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--sb-line); }
-    .sb-metric { padding: 14px 18px; border-right: 1px solid var(--sb-line); min-width: 0; }
-    .sb-metric:last-child { border-right: 0; }
-    .sb-metric-name { display: block; color: var(--sb-muted); font-size: 9px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
-    .sb-metric-line { display: flex; align-items: baseline; gap: 7px; margin: 3px 0 1px; }
-    .sb-metric-value { color: var(--sb-heading); font: 700 22px/1.2 var(--sb-mono); letter-spacing: -.03em; }
-    .sb-metric-delta { font: 700 10px var(--sb-mono); color: var(--sb-prefill); }
-    .sb-metric-delta.is-worse { color: var(--sb-warn); }
-    .sb-metric-note { display: block; overflow: hidden; color: var(--sb-muted); font-size: 10px; white-space: nowrap; text-overflow: ellipsis; }
+    .sb-story.is-warn .sb-story-icon {
+      color: var(--sb-warn);
+      border-color: var(--sb-warn);
+    }
 
-    .sb-main { padding: 18px 22px; }
-    .sb-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
-    .sb-section-head h2, .sb-panel h3 { margin: 0; color: var(--sb-heading); font-size: 13px; letter-spacing: -.01em; }
-    .sb-section-head p, .sb-panel-sub { margin: 2px 0 0; color: var(--sb-muted); font-size: 10px; }
-    .sb-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; color: var(--sb-muted); font-size: 10px; }
-    .sb-key { display: inline-flex; align-items: center; gap: 5px; }
-    .sb-swatch { width: 9px; height: 9px; border-radius: 3px; }
+    .sb-story strong {
+      color: var(--sb-heading);
+    }
 
+    .sb-story span {
+      color: var(--sb-muted);
+    }
+
+    .sb-model-pill {
+      color: var(--sb-muted);
+      font: 10px var(--sb-mono);
+      border: 1px solid var(--sb-line);
+      border-radius: 99px;
+      padding: 4px 8px;
+      white-space: nowrap;
+    }
+
+    .sb-metrics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      border-bottom: 1px solid var(--sb-line);
+    }
+
+    .sb-metrics.is-four {
+      grid-template-columns: repeat(4, 1fr);
+    }
+
+    .sb-metric {
+      padding: 13px 16px;
+      border-right: 1px solid var(--sb-line);
+      min-width: 0;
+    }
+
+    .sb-metric:last-child {
+      border-right: 0;
+    }
+
+    .sb-metric-name {
+      display: block;
+      color: var(--sb-muted);
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: .07em;
+      text-transform: uppercase;
+    }
+
+    .sb-metric-line {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      margin: 3px 0 1px;
+    }
+
+    .sb-metric-value {
+      color: var(--sb-heading);
+      font: 700 21px/1.2 var(--sb-mono);
+      letter-spacing: -.03em;
+    }
+
+    .sb-metric-delta {
+      font: 700 10px var(--sb-mono);
+      color: var(--sb-prefill);
+    }
+
+    .sb-metric-delta.is-worse {
+      color: var(--sb-warn);
+    }
+
+    .sb-metric-note {
+      display: block;
+      overflow: hidden;
+      color: var(--sb-muted);
+      font-size: 10px;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .sb-main {
+      padding: 18px 22px;
+    }
+
+    .sb-section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 9px;
+      flex-wrap: wrap;
+    }
+
+    .sb-section-head h2,
+    .sb-panel h3 {
+      margin: 0;
+      color: var(--sb-heading);
+      font-size: 13px;
+      letter-spacing: -.01em;
+    }
+
+    .sb-section-head p,
+    .sb-panel-sub {
+      margin: 2px 0 0;
+      color: var(--sb-muted);
+      font-size: 10.5px;
+    }
+
+    .sb-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 10px;
+      color: var(--sb-muted);
+      font-size: 10px;
+    }
+
+    .sb-key {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .sb-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+    }
+
+    /* KV Cache & Chunked Prefill Tab */
+    .kv-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .kv-step-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 8px;
+      border: 1px solid var(--sb-line);
+      border-radius: 10px;
+      background: var(--sb-shell);
+    }
+
+    .kv-step-card {
+      flex: 0 0 auto;
+      min-width: 108px;
+      padding: 7px 10px;
+      border: 1px solid var(--sb-line-subtle);
+      border-radius: 8px;
+      background: var(--sb-panel);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .kv-step-card:hover {
+      border-color: var(--sb-accent);
+    }
+
+    .kv-step-card.is-selected {
+      border-color: var(--sb-accent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-accent) 20%, transparent);
+    }
+
+    .kv-step-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font: 700 9px var(--sb-mono);
+      color: var(--sb-muted);
+    }
+
+    .kv-step-body {
+      margin-top: 4px;
+      font: 700 11px var(--sb-mono);
+      color: var(--sb-heading);
+    }
+
+    .kv-step-meta {
+      font: 9px var(--sb-mono);
+      color: var(--sb-muted);
+      margin-top: 2px;
+    }
+
+    .kv-mask-wrap {
+      margin-top: 10px;
+      overflow-x: auto;
+      display: flex;
+      justify-content: center;
+    }
+
+    .kv-mask-grid {
+      display: grid;
+      gap: 3px;
+      align-items: center;
+    }
+
+    .kv-axis-cell {
+      font: 700 9px var(--sb-mono);
+      color: var(--sb-muted);
+      text-align: center;
+      padding: 2px;
+    }
+
+    .kv-axis-cell.is-active {
+      color: var(--sb-prefill);
+    }
+
+    .kv-axis-cell.is-decode {
+      color: var(--sb-decode);
+    }
+
+    .kv-cell {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      border: 1px solid var(--sb-line-subtle);
+      background: var(--sb-panel);
+      display: grid;
+      place-items: center;
+      font: 700 9px var(--sb-mono);
+    }
+
+    .kv-cell.is-cached {
+      background: var(--sb-cached);
+      border-color: transparent;
+    }
+
+    .kv-cell.is-active {
+      background: var(--sb-prefill);
+      border-color: transparent;
+      color: white;
+    }
+
+    .kv-cell.is-active-dec {
+      background: var(--sb-decode);
+      border-color: transparent;
+      color: white;
+    }
+
+    .kv-cell.is-recomp {
+      background: var(--sb-warn-soft);
+      border-color: var(--sb-warn);
+      color: var(--sb-warn);
+    }
+
+    .kv-cell.is-bug {
+      background: var(--sb-warn);
+      border-color: var(--sb-warn);
+      color: white;
+    }
+
+    .kv-cell.is-masked {
+      background: var(--sb-panel);
+      border-color: var(--sb-line-subtle);
+      opacity: .55;
+    }
+
+    .kv-cache-rows {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .kv-bank {
+      padding: 10px 12px;
+      border: 1px solid var(--sb-line-subtle);
+      border-radius: 8px;
+      background: var(--sb-panel);
+    }
+
+    .kv-bank-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 7px;
+      font: 700 10px var(--sb-mono);
+      color: var(--sb-heading);
+    }
+
+    .kv-bank-head span {
+      color: var(--sb-muted);
+      font-weight: 500;
+    }
+
+    .kv-slots {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .kv-slot {
+      min-width: 34px;
+      padding: 4px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--sb-line);
+      background: var(--sb-shell);
+      font: 700 10px var(--sb-mono);
+      text-align: center;
+      color: var(--sb-heading);
+    }
+
+    .kv-slot.is-new {
+      border-color: var(--sb-prefill);
+      background: var(--sb-prefill-soft);
+      color: var(--sb-heading);
+    }
+
+    .kv-slot.is-new-dec {
+      border-color: var(--sb-decode);
+      background: var(--sb-decode-soft);
+      color: var(--sb-heading);
+    }
+
+    .kv-slot.is-recomp {
+      border-color: var(--sb-warn);
+      background: var(--sb-warn-soft);
+      color: var(--sb-warn);
+    }
+
+    .kv-vram-bars {
+      display: grid;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .kv-vram-row {
+      display: grid;
+      grid-template-columns: 54px 1fr 58px;
+      align-items: center;
+      gap: 8px;
+      font: 700 10px var(--sb-mono);
+    }
+
+    .kv-vram-track {
+      position: relative;
+      height: 22px;
+      border-radius: 5px;
+      background: var(--sb-free);
+      overflow: hidden;
+      display: flex;
+      border: 1px solid var(--sb-line-subtle);
+    }
+
+    .kv-vram-weights {
+      background: var(--sb-primary);
+      color: white;
+      font: 700 8px var(--sb-mono);
+      display: grid;
+      place-items: center;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .kv-vram-kv {
+      background: var(--sb-warn);
+      color: white;
+      font: 700 8px var(--sb-mono);
+      display: grid;
+      place-items: center;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .kv-vram-limit {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--sb-prefill);
+      z-index: 2;
+    }
+
+    /* Serving Tab */
     .sb-step-strip {
       display: flex;
       gap: 6px;
@@ -235,113 +756,588 @@
       cursor: pointer;
     }
 
-    .sb-step:hover { border-color: var(--sb-accent); }
-    .sb-step.is-selected { border-color: var(--sb-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-accent) 20%, transparent); }
-    .sb-step-label { display: flex; justify-content: space-between; color: var(--sb-muted); font: 8px var(--sb-mono); }
-    .sb-step-stack { position: absolute; inset: 19px 5px 6px; display: flex; align-items: flex-end; gap: 2px; }
-    .sb-step-prefill, .sb-step-decode, .sb-step-idle { min-width: 3px; border-radius: 3px 3px 1px 1px; }
-    .sb-step-prefill { background: var(--sb-prefill); }
-    .sb-step-decode { background: var(--sb-decode); }
-    .sb-step-idle { background: var(--sb-idle); }
+    .sb-step:hover {
+      border-color: var(--sb-accent);
+    }
 
-    .sb-focus-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .8fr); gap: 14px; margin-top: 14px; }
-    .sb-panel { min-width: 0; padding: 14px; border: 1px solid var(--sb-line); border-radius: 10px; background: var(--sb-shell); }
+    .sb-step.is-selected {
+      border-color: var(--sb-accent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--sb-accent) 20%, transparent);
+    }
 
-    .sb-engine-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-    .sb-engine-time { color: var(--sb-muted); font: 10px var(--sb-mono); }
-    .sb-flow { display: grid; grid-template-columns: 1fr 26px 1.45fr 26px 1fr; align-items: stretch; gap: 5px; }
-    .sb-flow-box { min-height: 104px; padding: 9px; border: 1px solid var(--sb-line-subtle); border-radius: 8px; background: var(--sb-panel); }
-    .sb-flow-box.is-gpu { border-color: color-mix(in srgb, var(--sb-accent) 58%, var(--sb-line)); }
-    .sb-flow-label { display: flex; align-items: center; justify-content: space-between; color: var(--sb-muted); font-size: 8px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
-    .sb-flow-count { font-family: var(--sb-mono); }
-    .sb-arrow { display: grid; place-items: center; color: var(--sb-accent); font-size: 17px; }
-    .sb-chip-list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px; margin-top: 8px; }
-    .sb-req-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 28px; padding: 4px 6px; border: 1px solid color-mix(in srgb, var(--req) 55%, var(--sb-line)); border-radius: 5px; background: color-mix(in srgb, var(--req) 11%, var(--sb-panel)); color: var(--sb-heading); font: 700 9px var(--sb-mono); }
-    .sb-req-chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--req); }
-    .sb-empty { margin-top: 10px; color: var(--sb-muted); font-size: 9px; font-style: italic; }
+    .sb-step-label {
+      display: flex;
+      justify-content: space-between;
+      color: var(--sb-muted);
+      font: 8px var(--sb-mono);
+    }
 
-    .sb-budget-bar { display: flex; height: 34px; margin-top: 9px; overflow: hidden; border-radius: 6px; background: var(--sb-idle); box-shadow: inset 0 0 0 1px var(--sb-line-subtle); }
-    .sb-budget-slice { position: relative; display: grid; place-items: center; min-width: 2px; color: white; font: 700 8px var(--sb-mono); overflow: hidden; }
-    .sb-budget-slice[data-kind="prefill"] { background: var(--sb-prefill); }
-    .sb-budget-slice[data-kind="decode"] { background: var(--sb-decode); }
-    .sb-budget-idle { display: grid; place-items: center; color: var(--sb-muted); font: 8px var(--sb-mono); }
-    .sb-work-list { display: grid; gap: 4px; margin-top: 8px; }
-    .sb-work-row { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 6px; color: var(--sb-muted); font-size: 9px; }
-    .sb-phase-pill { padding: 2px 4px; border-radius: 4px; color: white; font: 700 7px var(--sb-mono); text-align: center; text-transform: uppercase; }
-    .sb-phase-pill.prefill { background: var(--sb-prefill); }
-    .sb-phase-pill.decode { background: var(--sb-decode); }
-    .sb-work-row strong { color: var(--sb-heading); }
-    .sb-work-row code { font: 8px var(--sb-mono); }
+    .sb-step-stack {
+      position: absolute;
+      inset: 19px 5px 6px;
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+    }
 
-    .sb-sweep-wrap { position: relative; min-height: 212px; }
-    #sb-sweep { width: 100%; height: 160px; display: block; margin-top: 8px; overflow: visible; }
-    .sb-chart-axis { stroke: var(--sb-line); stroke-width: 1; }
-    .sb-chart-grid { stroke: var(--sb-line-subtle); stroke-width: 1; stroke-dasharray: 3 4; }
-    .sb-chart-path { fill: none; stroke: var(--sb-accent); stroke-width: 2.2; }
-    .sb-chart-dot { fill: var(--sb-panel); stroke: var(--sb-accent); stroke-width: 2; cursor: pointer; }
-    .sb-chart-dot.is-current { fill: var(--sb-accent); stroke: var(--sb-panel); stroke-width: 3; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sb-accent) 55%, transparent)); }
-    .sb-chart-text { fill: var(--sb-muted); font: 8px var(--sb-mono); }
-    .sb-chart-label { fill: var(--sb-heading); font: 8px var(--sb-font); font-weight: 700; }
-    .sb-sweep-note { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; margin-top: 1px; color: var(--sb-muted); font-size: 9px; }
-    .sb-sweep-note span:nth-child(2) { color: var(--sb-accent); }
-    .sb-sweep-note span:last-child { text-align: right; }
+    .sb-step-prefill,
+    .sb-step-decode,
+    .sb-step-idle {
+      min-width: 3px;
+      border-radius: 3px 3px 1px 1px;
+    }
 
-    .sb-stepper { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 12px 22px; border-top: 1px solid var(--sb-line); border-bottom: 1px solid var(--sb-line); background: var(--sb-shell); }
-    .sb-playset { display: flex; gap: 5px; }
-    .sb-icon-btn { width: 31px; height: 29px; font-size: 11px; }
-    #sb-scrub { width: 100%; }
-    .sb-time { min-width: 104px; color: var(--sb-heading); font: 10px var(--sb-mono); text-align: right; }
+    .sb-step-prefill {
+      background: var(--sb-prefill);
+    }
 
-    .sb-bottom { display: grid; grid-template-columns: 1.18fr .82fr; }
-    .sb-bottom > .sb-panel { border: 0; border-radius: 0; background: var(--sb-panel); padding: 17px 22px 20px; }
-    .sb-bottom > .sb-panel + .sb-panel { border-left: 1px solid var(--sb-line); }
-    .sb-kv-summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 9px 0; color: var(--sb-muted); font: 9px var(--sb-mono); }
-    .sb-kv-summary strong { color: var(--sb-heading); }
-    .sb-block-pool { display: grid; grid-template-columns: repeat(10, minmax(22px, 1fr)); gap: 5px; }
-    .sb-block { position: relative; aspect-ratio: 1.3; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--sb-line-subtle); border-radius: 4px; background: var(--sb-free); color: var(--sb-muted); font: 7px var(--sb-mono); }
-    .sb-block.is-used { border-color: color-mix(in srgb, var(--req) 60%, var(--sb-line)); background: color-mix(in srgb, var(--req) 16%, var(--sb-panel)); color: var(--sb-heading); font-weight: 700; }
-    .sb-block-fill { position: absolute; left: 0; bottom: 0; width: 100%; background: color-mix(in srgb, var(--req) 62%, transparent); opacity: .48; }
-    .sb-block span { position: relative; z-index: 1; }
-    .sb-block-table-list { display: grid; gap: 5px; max-height: 180px; overflow-y: auto; margin-top: 10px; }
-    .sb-block-table { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 7px; color: var(--sb-muted); font-size: 9px; }
-    .sb-block-table strong { color: var(--sb-heading); font-family: var(--sb-mono); }
-    .sb-block-ids { display: flex; flex-wrap: wrap; gap: 3px; }
-    .sb-block-id { padding: 2px 4px; border: 1px solid color-mix(in srgb, var(--req) 48%, var(--sb-line)); border-radius: 3px; background: color-mix(in srgb, var(--req) 10%, var(--sb-panel)); font: 8px var(--sb-mono); }
+    .sb-step-decode {
+      background: var(--sb-decode);
+    }
 
-    .sb-lifecycle-wrap { overflow-x: auto; margin-top: 10px; }
-    .sb-lifecycle { min-width: 500px; }
-    .sb-life-row { display: grid; grid-template-columns: 46px repeat(var(--steps), 1fr); gap: 2px; align-items: center; min-height: 17px; margin-bottom: 2px; }
-    .sb-life-label { position: sticky; left: 0; z-index: 2; color: var(--sb-heading); background: var(--sb-panel); font: 700 8px var(--sb-mono); }
-    .sb-life-cell { height: 12px; border-radius: 2px; background: var(--sb-free); }
-    .sb-life-cell[data-phase="waiting"] { background: var(--sb-wait); }
-    .sb-life-cell[data-phase="prefill"] { background: var(--sb-prefill); }
-    .sb-life-cell[data-phase="decode"] { background: var(--sb-decode); }
-    .sb-life-cell[data-phase="done"] { background: color-mix(in srgb, var(--req) 20%, var(--sb-panel)); }
-    .sb-life-cell.is-current { outline: 2px solid var(--sb-heading); outline-offset: 1px; }
+    .sb-step-idle {
+      background: var(--sb-idle);
+    }
 
-    .sb-footnote { padding: 10px 22px 14px; border-top: 1px solid var(--sb-line); background: var(--sb-shell); color: var(--sb-muted); font-size: 9px; }
-    .sb-footnote strong { color: var(--sb-heading); }
+    .sb-focus-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.52fr) minmax(290px, .84fr);
+      gap: 14px;
+      margin-top: 14px;
+    }
+
+    .sb-panel {
+      min-width: 0;
+      padding: 14px;
+      border: 1px solid var(--sb-line);
+      border-radius: 10px;
+      background: var(--sb-shell);
+    }
+
+    .sb-engine-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .sb-engine-time {
+      color: var(--sb-muted);
+      font: 10px var(--sb-mono);
+    }
+
+    .sb-flow {
+      display: grid;
+      grid-template-columns: 1fr 24px 1.45fr 24px 1fr;
+      align-items: stretch;
+      gap: 5px;
+    }
+
+    .sb-flow-box {
+      min-height: 104px;
+      padding: 9px;
+      border: 1px solid var(--sb-line-subtle);
+      border-radius: 8px;
+      background: var(--sb-panel);
+    }
+
+    .sb-flow-box.is-gpu {
+      border-color: color-mix(in srgb, var(--sb-accent) 58%, var(--sb-line));
+    }
+
+    .sb-flow-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--sb-muted);
+      font-size: 8px;
+      font-weight: 800;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .sb-flow-count {
+      font-family: var(--sb-mono);
+    }
+
+    .sb-arrow {
+      display: grid;
+      place-items: center;
+      color: var(--sb-accent);
+      font-size: 17px;
+    }
+
+    .sb-chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      align-content: flex-start;
+      gap: 5px;
+      margin-top: 8px;
+    }
+
+    .sb-req-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 28px;
+      padding: 4px 6px;
+      border: 1px solid color-mix(in srgb, var(--req) 55%, var(--sb-line));
+      border-radius: 5px;
+      background: color-mix(in srgb, var(--req) 11%, var(--sb-panel));
+      color: var(--sb-heading);
+      font: 700 9px var(--sb-mono);
+    }
+
+    .sb-req-chip i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--req);
+    }
+
+    .sb-empty {
+      margin-top: 10px;
+      color: var(--sb-muted);
+      font-size: 9px;
+      font-style: italic;
+    }
+
+    .sb-budget-bar {
+      display: flex;
+      height: 34px;
+      margin-top: 9px;
+      overflow: hidden;
+      border-radius: 6px;
+      background: var(--sb-idle);
+      box-shadow: inset 0 0 0 1px var(--sb-line-subtle);
+    }
+
+    .sb-budget-slice {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-width: 2px;
+      color: white;
+      font: 700 8px var(--sb-mono);
+      overflow: hidden;
+    }
+
+    .sb-budget-slice[data-kind="prefill"] {
+      background: var(--sb-prefill);
+    }
+
+    .sb-budget-slice[data-kind="decode"] {
+      background: var(--sb-decode);
+    }
+
+    .sb-budget-idle {
+      display: grid;
+      place-items: center;
+      color: var(--sb-muted);
+      font: 8px var(--sb-mono);
+    }
+
+    .sb-work-list {
+      display: grid;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .sb-work-row {
+      display: grid;
+      grid-template-columns: 38px 1fr auto;
+      align-items: center;
+      gap: 6px;
+      color: var(--sb-muted);
+      font-size: 9px;
+    }
+
+    .sb-phase-pill {
+      padding: 2px 4px;
+      border-radius: 4px;
+      color: white;
+      font: 700 7px var(--sb-mono);
+      text-align: center;
+      text-transform: uppercase;
+    }
+
+    .sb-phase-pill.prefill {
+      background: var(--sb-prefill);
+    }
+
+    .sb-phase-pill.decode {
+      background: var(--sb-decode);
+    }
+
+    .sb-work-row strong {
+      color: var(--sb-heading);
+    }
+
+    .sb-work-row code {
+      font: 8px var(--sb-mono);
+    }
+
+    .sb-sweep-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .sb-sweep-wrap {
+      position: relative;
+      min-height: 212px;
+    }
+
+    #sb-sweep {
+      width: 100%;
+      height: 160px;
+      display: block;
+      margin-top: 8px;
+      overflow: visible;
+    }
+
+    .sb-chart-axis {
+      stroke: var(--sb-line);
+      stroke-width: 1;
+    }
+
+    .sb-chart-grid {
+      stroke: var(--sb-line-subtle);
+      stroke-width: 1;
+      stroke-dasharray: 3 4;
+    }
+
+    .sb-chart-path {
+      fill: none;
+      stroke: var(--sb-accent);
+      stroke-width: 2.2;
+    }
+
+    .sb-chart-dot {
+      fill: var(--sb-panel);
+      stroke: var(--sb-accent);
+      stroke-width: 2;
+      cursor: pointer;
+    }
+
+    .sb-chart-dot.is-current {
+      fill: var(--sb-accent);
+      stroke: var(--sb-panel);
+      stroke-width: 3;
+      filter: drop-shadow(0 0 3px color-mix(in srgb, var(--sb-accent) 55%, transparent));
+    }
+
+    .sb-chart-text {
+      fill: var(--sb-muted);
+      font: 8px var(--sb-mono);
+    }
+
+    .sb-chart-label {
+      fill: var(--sb-heading);
+      font: 8px var(--sb-font);
+      font-weight: 700;
+    }
+
+    .sb-sweep-note {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 8px;
+      align-items: center;
+      margin-top: 1px;
+      color: var(--sb-muted);
+      font-size: 9px;
+    }
+
+    .sb-sweep-note span:nth-child(2) {
+      color: var(--sb-accent);
+    }
+
+    .sb-sweep-note span:last-child {
+      text-align: right;
+    }
+
+    .sb-stepper {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 12px;
+      align-items: center;
+      padding: 12px 22px;
+      border-top: 1px solid var(--sb-line);
+      border-bottom: 1px solid var(--sb-line);
+      background: var(--sb-shell);
+    }
+
+    .sb-playset {
+      display: flex;
+      gap: 5px;
+    }
+
+    .sb-icon-btn {
+      width: 31px;
+      height: 29px;
+      font-size: 11px;
+    }
+
+    #sb-scrub,
+    #kv-scrub {
+      width: 100%;
+    }
+
+    .sb-time {
+      min-width: 104px;
+      color: var(--sb-heading);
+      font: 10px var(--sb-mono);
+      text-align: right;
+    }
+
+    .sb-bottom {
+      display: grid;
+      grid-template-columns: 1.18fr .82fr;
+    }
+
+    .sb-bottom>.sb-panel {
+      border: 0;
+      border-radius: 0;
+      background: var(--sb-panel);
+      padding: 17px 22px 20px;
+    }
+
+    .sb-bottom>.sb-panel+.sb-panel {
+      border-left: 1px solid var(--sb-line);
+    }
+
+    .sb-kv-summary {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 9px 0;
+      color: var(--sb-muted);
+      font: 9px var(--sb-mono);
+    }
+
+    .sb-kv-summary strong {
+      color: var(--sb-heading);
+    }
+
+    .sb-block-pool {
+      display: grid;
+      grid-template-columns: repeat(10, minmax(22px, 1fr));
+      gap: 5px;
+    }
+
+    .sb-block {
+      position: relative;
+      aspect-ratio: 1.3;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border: 1px solid var(--sb-line-subtle);
+      border-radius: 4px;
+      background: var(--sb-free);
+      color: var(--sb-muted);
+      font: 7px var(--sb-mono);
+    }
+
+    .sb-block.is-used {
+      border-color: color-mix(in srgb, var(--req) 60%, var(--sb-line));
+      background: color-mix(in srgb, var(--req) 16%, var(--sb-panel));
+      color: var(--sb-heading);
+      font-weight: 700;
+    }
+
+    .sb-block-fill {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 100%;
+      background: color-mix(in srgb, var(--req) 62%, transparent);
+      opacity: .48;
+    }
+
+    .sb-block span {
+      position: relative;
+      z-index: 1;
+    }
+
+    .sb-block-table-list {
+      display: grid;
+      gap: 5px;
+      max-height: 180px;
+      overflow-y: auto;
+      margin-top: 10px;
+    }
+
+    .sb-block-table {
+      display: grid;
+      grid-template-columns: 30px 1fr auto;
+      align-items: center;
+      gap: 7px;
+      color: var(--sb-muted);
+      font-size: 9px;
+    }
+
+    .sb-block-table strong {
+      color: var(--sb-heading);
+      font-family: var(--sb-mono);
+    }
+
+    .sb-block-ids {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+
+    .sb-block-id {
+      padding: 2px 4px;
+      border: 1px solid color-mix(in srgb, var(--req) 48%, var(--sb-line));
+      border-radius: 3px;
+      background: color-mix(in srgb, var(--req) 10%, var(--sb-panel));
+      font: 8px var(--sb-mono);
+    }
+
+    .sb-lifecycle-wrap {
+      overflow-x: auto;
+      margin-top: 10px;
+    }
+
+    .sb-lifecycle {
+      min-width: 500px;
+    }
+
+    .sb-life-row {
+      display: grid;
+      grid-template-columns: 46px repeat(var(--steps), 1fr);
+      gap: 2px;
+      align-items: center;
+      min-height: 17px;
+      margin-bottom: 2px;
+    }
+
+    .sb-life-label {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      color: var(--sb-heading);
+      background: var(--sb-panel);
+      font: 700 8px var(--sb-mono);
+    }
+
+    .sb-life-cell {
+      height: 12px;
+      border-radius: 2px;
+      background: var(--sb-free);
+    }
+
+    .sb-life-cell[data-phase="waiting"] {
+      background: var(--sb-wait);
+    }
+
+    .sb-life-cell[data-phase="prefill"] {
+      background: var(--sb-prefill);
+    }
+
+    .sb-life-cell[data-phase="decode"] {
+      background: var(--sb-decode);
+    }
+
+    .sb-life-cell[data-phase="done"] {
+      background: color-mix(in srgb, var(--req) 20%, var(--sb-panel));
+    }
+
+    .sb-life-cell.is-current {
+      outline: 2px solid var(--sb-heading);
+      outline-offset: 1px;
+    }
+
+    .sb-footnote {
+      padding: 10px 22px 14px;
+      border-top: 1px solid var(--sb-line);
+      background: var(--sb-shell);
+      color: var(--sb-muted);
+      font-size: 9.5px;
+    }
+
+    .sb-footnote strong {
+      color: var(--sb-heading);
+    }
 
     @media (max-width: 980px) {
-      .sb-controls { grid-template-columns: repeat(3, 1fr); }
-      .sb-focus-grid { grid-template-columns: 1fr; }
+
+      .sb-controls,
+      .sb-controls.is-kv {
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+      .sb-focus-grid,
+      .kv-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .sb-metrics {
+        grid-template-columns: repeat(3, 1fr);
+      }
     }
 
     @media (max-width: 700px) {
-      body { padding: 8px; }
-      .sb-head { padding: 19px 17px 16px; }
-      .sb-controls { grid-template-columns: 1fr 1fr; padding: 14px 16px; }
-      .sb-story { grid-template-columns: auto 1fr; padding: 10px 16px; }
-      .sb-model-pill { display: none; }
-      .sb-metrics { grid-template-columns: 1fr 1fr; }
-      .sb-metric:nth-child(2) { border-right: 0; }
-      .sb-metric:nth-child(-n+2) { border-bottom: 1px solid var(--sb-line); }
-      .sb-main { padding: 15px 14px; }
-      .sb-flow { grid-template-columns: 1fr; }
-      .sb-arrow { transform: rotate(90deg); min-height: 18px; }
-      .sb-bottom { grid-template-columns: 1fr; }
-      .sb-bottom > .sb-panel + .sb-panel { border-left: 0; border-top: 1px solid var(--sb-line); }
-      .sb-block-pool { grid-template-columns: repeat(8, 1fr); }
+      body {
+        padding: 8px;
+      }
+
+      .sb-head {
+        padding: 18px 16px 15px;
+      }
+
+      .sb-controls,
+      .sb-controls.is-kv {
+        grid-template-columns: 1fr 1fr;
+        padding: 14px 16px;
+      }
+
+      .sb-story {
+        grid-template-columns: auto 1fr;
+        padding: 10px 16px;
+      }
+
+      .sb-model-pill {
+        display: none;
+      }
+
+      .sb-metrics,
+      .sb-metrics.is-four {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .sb-metric {
+        border-bottom: 1px solid var(--sb-line);
+      }
+
+      .sb-main {
+        padding: 15px 14px;
+      }
+
+      .sb-flow {
+        grid-template-columns: 1fr;
+      }
+
+      .sb-arrow {
+        transform: rotate(90deg);
+        min-height: 18px;
+      }
+
+      .sb-bottom {
+        grid-template-columns: 1fr;
+      }
+
+      .sb-bottom>.sb-panel+.sb-panel {
+        border-left: 0;
+        border-top: 1px solid var(--sb-line);
+      }
+
+      .sb-block-pool {
+        grid-template-columns: repeat(8, 1fr);
+      }
     }
   </style>
 </head>
@@ -351,8 +1347,9 @@
     <div class="sb-nav-bar">
       <div class="sb-breadcrumb">
         <span>LLM Course</span><span>›</span>
+        <a href="../modules/09-kv-cache/">Module 9: KV Cache</a><span>·</span>
         <a href="../modules/10-serving/">Module 10: Serving Systems</a><span>›</span>
-        <span>Serving Lab</span>
+        <span>Inference Lab</span>
       </div>
       <button type="button" class="sb-theme-toggle" id="sb-theme-btn" aria-label="Toggle theme">
         <span id="sb-theme-icon">◐</span> <span id="sb-theme-text">Toggle Theme</span>
@@ -361,161 +1358,351 @@
 
     <div class="sb-shell">
       <header class="sb-head">
-        <div class="sb-badge">Interactive Inference Engine</div>
-        <h1 class="sb-title">Continuous Batching &amp; PagedAttention Simulator</h1>
-        <p class="sb-sub">Watch requests arrive, share a token budget, stream their first token, and occupy physical
-          KV blocks. Change the scheduler and allocator to expose the trade-off between throughput, TTFT, fairness,
-          and cache efficiency.</p>
+        <div class="sb-badge">Interactive Inference &amp; Serving Lab · Modules 9 &amp; 10</div>
+        <h1 class="sb-title">KV Cache, Chunked Prefill &amp; Continuous Batching</h1>
+        <p class="sb-sub">Explore how causal KV reuse and chunked prefill work inside a single request (Module 9),
+          then scale up to multi-request continuous batching, PagedAttention, and latency/throughput trade-offs (Module
+          10).</p>
+        <div class="sb-mode-switch" role="tablist" aria-label="Lab mode">
+          <button type="button" class="sb-mode-btn" id="mode-kv" role="tab" aria-selected="true" data-mode="kv-cache">
+            1. KV Cache &amp; Chunked Prefill (M9)
+          </button>
+          <button type="button" class="sb-mode-btn" id="mode-serving" role="tab" aria-selected="false"
+            data-mode="serving">
+            2. PagedAttention &amp; Continuous Batching (M10)
+          </button>
+        </div>
       </header>
 
-      <section class="sb-controls" aria-label="Simulation controls">
-        <div class="sb-control">
-          <div class="sb-control-title">Batching</div>
-          <div class="sb-tabs" role="group" aria-label="Batching policy">
-            <button class="sb-tab" data-batching="static" aria-pressed="false">Static</button>
-            <button class="sb-tab" data-batching="continuous" aria-pressed="true">Continuous</button>
+      <!-- ==================== VIEW 1: KV CACHE & CHUNKED PREFILL ==================== -->
+      <div id="view-kv-cache" class="sb-view">
+        <section class="sb-controls is-kv" aria-label="KV cache controls">
+          <div class="sb-control">
+            <div class="sb-control-title">Execution mode</div>
+            <div class="sb-tabs" role="group" aria-label="Execution mode">
+              <button class="sb-tab" data-kvmode="naive" aria-pressed="false">Naive</button>
+              <button class="sb-tab" data-kvmode="cached" aria-pressed="false">Prefill+Dec</button>
+              <button class="sb-tab" data-kvmode="chunked" aria-pressed="true">Chunked</button>
+            </div>
           </div>
-        </div>
-        <div class="sb-control">
-          <div class="sb-control-title">KV allocation</div>
-          <div class="sb-tabs" role="group" aria-label="KV allocation">
-            <button class="sb-tab" data-allocator="contiguous" aria-pressed="false">Reserved</button>
-            <button class="sb-tab" data-allocator="paged" aria-pressed="true">Paged</button>
+          <div class="sb-control">
+            <div class="sb-control-title">Attention layout</div>
+            <div class="sb-tabs" role="group" aria-label="Attention layout">
+              <button class="sb-tab" data-arch="mha" aria-pressed="true">MHA</button>
+              <button class="sb-tab" data-arch="gqa" aria-pressed="false">GQA-8</button>
+              <button class="sb-tab" data-arch="mla" aria-pressed="false">MLA</button>
+              <button class="sb-tab" data-arch="mqa" aria-pressed="false">MQA</button>
+            </div>
           </div>
-        </div>
-        <div class="sb-control">
-          <div class="sb-control-title">Traffic</div>
-          <div class="sb-tabs" role="group" aria-label="Traffic preset">
-            <button class="sb-tab" data-workload="mixed" aria-pressed="true">Mixed</button>
-            <button class="sb-tab" data-workload="burst" aria-pressed="false">Burst</button>
-            <button class="sb-tab" data-workload="long" aria-pressed="false">Long</button>
+          <div class="sb-control">
+            <label for="kv-prompt">Prompt P <span id="kv-prompt-val">6</span></label>
+            <input id="kv-prompt" type="range" min="3" max="10" step="1" value="6">
           </div>
-        </div>
-        <div class="sb-control">
-          <label for="sb-budget">Token budget <span id="sb-budget-value">16</span></label>
-          <input id="sb-budget" type="range" min="8" max="32" step="4" value="16">
-        </div>
-        <div class="sb-control">
-          <label for="sb-chunk">Prefill chunk <span id="sb-chunk-value">8</span></label>
-          <input id="sb-chunk" type="range" min="2" max="32" step="2" value="8">
-        </div>
-        <div class="sb-control">
-          <label for="sb-block-size">Tokens / block <span id="sb-block-size-value">4</span></label>
-          <input id="sb-block-size" type="range" min="2" max="8" step="2" value="4">
-        </div>
-      </section>
+          <div class="sb-control">
+            <label for="kv-chunk">Chunk C <span id="kv-chunk-val">3</span></label>
+            <input id="kv-chunk" type="range" min="2" max="6" step="1" value="3">
+          </div>
+          <div class="sb-control">
+            <label for="kv-decode">Decode n <span id="kv-decode-val">3</span></label>
+            <input id="kv-decode" type="range" min="1" max="5" step="1" value="3">
+          </div>
+          <div class="sb-control">
+            <div class="sb-control-title">Mask offset</div>
+            <div class="sb-tabs" role="group" aria-label="Mask offset mode">
+              <button class="sb-tab" data-maskbug="ok" aria-pressed="true">Shifted</button>
+              <button class="sb-tab is-warn" data-maskbug="bug" aria-pressed="false">Bug: 0-based</button>
+            </div>
+          </div>
+        </section>
 
-      <div class="sb-story" aria-live="polite">
-        <div class="sb-story-icon">i</div>
-        <div><strong id="sb-story-title">Continuous + paged:</strong> <span id="sb-story-text"></span></div>
-        <div class="sb-model-pill">educational cost model · 40 KV blocks</div>
+        <div class="sb-story" id="kv-story" aria-live="polite">
+          <div class="sb-story-icon">i</div>
+          <div><strong id="kv-story-title">Chunked prefill:</strong> <span id="kv-story-text"></span></div>
+          <div class="sb-model-pill" id="kv-arch-pill">7B-shaped · L=32 · H=32 · d_h=128 · BF16</div>
+        </div>
+
+        <section class="sb-metrics is-four" aria-live="polite">
+          <div class="sb-metric">
+            <span class="sb-metric-name">Token projections</span>
+            <div class="sb-metric-line">
+              <span class="sb-metric-value" id="kv-m-proj">—</span>
+              <span class="sb-metric-delta" id="kv-m-proj-delta"></span>
+            </div>
+            <span class="sb-metric-note" id="kv-m-proj-note">across all forward passes</span>
+          </div>
+          <div class="sb-metric">
+            <span class="sb-metric-name">KV bytes / token</span>
+            <div class="sb-metric-line">
+              <span class="sb-metric-value" id="kv-m-pertok">—</span>
+              <span class="sb-metric-delta" id="kv-m-pertok-delta"></span>
+            </div>
+            <span class="sb-metric-note" id="kv-m-pertok-note">across 32 layers, BF16</span>
+          </div>
+          <div class="sb-metric">
+            <span class="sb-metric-name">1 request @ T=4096</span>
+            <div class="sb-metric-line">
+              <span class="sb-metric-value" id="kv-m-req">—</span>
+              <span class="sb-metric-delta" id="kv-m-req-delta"></span>
+            </div>
+            <span class="sb-metric-note">resident KV cache state</span>
+          </div>
+          <div class="sb-metric">
+            <span class="sb-metric-name">Max requests (24 GiB KV)</span>
+            <div class="sb-metric-line">
+              <span class="sb-metric-value" id="kv-m-conc">—</span>
+              <span class="sb-metric-delta" id="kv-m-conc-delta"></span>
+            </div>
+            <span class="sb-metric-note">upper bound before slack/fragmentation</span>
+          </div>
+        </section>
+
+        <main class="sb-main">
+          <div class="sb-section-head">
+            <div>
+              <h2>Forward-pass sequence</h2>
+              <p>Click any step to inspect its causal attention mask slice, position indices, and layer-local cache
+                state.</p>
+            </div>
+            <div class="sb-legend">
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-cached)"></i>Cached past</span>
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-prefill)"></i>Active prefill</span>
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-decode)"></i>Active decode</span>
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-warn)"></i>Recomputed / mask
+                bug</span>
+            </div>
+          </div>
+          <div class="kv-step-strip" id="kv-step-strip"></div>
+
+          <div class="kv-grid">
+            <section class="sb-panel">
+              <div class="sb-engine-head">
+                <div>
+                  <h3 id="kv-mask-title">Causal attention mask</h3>
+                  <p class="sb-panel-sub" id="kv-mask-sub"></p>
+                </div>
+                <span class="sb-engine-time" id="kv-pos-badge"></span>
+              </div>
+              <div class="kv-mask-wrap" id="kv-mask-wrap"></div>
+            </section>
+
+            <section class="sb-panel">
+              <div class="sb-engine-head">
+                <div>
+                  <h3 id="kv-cache-title">Layer-local KV cache state</h3>
+                  <p class="sb-panel-sub" id="kv-cache-sub"></p>
+                </div>
+                <span class="sb-engine-time" id="kv-shape-badge"></span>
+              </div>
+              <div class="kv-cache-rows" id="kv-cache-rows"></div>
+              <div style="margin-top:14px">
+                <h3>7B BF16 VRAM footprint at T = 4096 (weights + KV)</h3>
+                <p class="sb-panel-sub">Green line marks a 24 GiB GPU. Switch between MHA, GQA-8, MLA, and MQA above to
+                  see concurrency unlock.</p>
+                <div class="kv-vram-bars" id="kv-vram-bars"></div>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <div class="sb-stepper">
+          <div class="sb-playset">
+            <button class="sb-icon-btn" id="kv-prev" type="button" aria-label="Previous step">◀</button>
+            <button class="sb-icon-btn" id="kv-play" type="button" aria-label="Play animation">▶</button>
+            <button class="sb-icon-btn" id="kv-next" type="button" aria-label="Next step">▶|</button>
+          </div>
+          <input id="kv-scrub" type="range" min="0" max="1" step="1" value="0" aria-label="KV cache step">
+          <div class="sb-time" id="kv-time">step 1 / 1</div>
+        </div>
+
+        <div class="sb-footnote">
+          <strong>Check the 2-chunk oracle test.</strong> Select <strong>Chunked</strong> mode, toggle <strong>Bug:
+            0-based</strong>, and click <strong>Chunk 2</strong>: a square causal mask starting at 0 lets the first
+          token of chunk 2 see only column 0 (dropping the cached prefix!), whereas single-token decode often hides mask
+          bugs because a 1-row mask is all ones.
+        </div>
       </div>
 
-      <section class="sb-metrics" aria-live="polite">
-        <div class="sb-metric"><span class="sb-metric-name">Output throughput</span><div class="sb-metric-line"><span class="sb-metric-value" id="sb-throughput">—</span><span class="sb-metric-delta" id="sb-throughput-delta"></span></div><span class="sb-metric-note">generated tokens per simulated second</span></div>
-        <div class="sb-metric"><span class="sb-metric-name">Median TTFT</span><div class="sb-metric-line"><span class="sb-metric-value" id="sb-ttft50">—</span><span class="sb-metric-delta" id="sb-ttft50-delta"></span></div><span class="sb-metric-note">arrival → first streamed token</span></div>
-        <div class="sb-metric"><span class="sb-metric-name">p95 TTFT</span><div class="sb-metric-line"><span class="sb-metric-value" id="sb-ttft95">—</span><span class="sb-metric-delta" id="sb-ttft95-delta"></span></div><span class="sb-metric-note">tail latency reveals queueing</span></div>
-        <div class="sb-metric"><span class="sb-metric-name">KV slot efficiency</span><div class="sb-metric-line"><span class="sb-metric-value" id="sb-kv-efficiency">—</span><span class="sb-metric-delta" id="sb-kv-delta"></span></div><span class="sb-metric-note">live tokens ÷ occupied or reserved slots</span></div>
-      </section>
-
-      <main class="sb-main">
-        <div class="sb-section-head">
-          <div><h2>Engine-step trace</h2><p>Each card is one GPU iteration. Height shows how much of the token budget did useful work.</p></div>
-          <div class="sb-legend">
-            <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-prefill)"></i>Prefill</span>
-            <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-decode)"></i>Decode</span>
-            <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-idle)"></i>Unused budget</span>
+      <!-- ==================== VIEW 2: PAGED ATTENTION & CONTINUOUS BATCHING ==================== -->
+      <div id="view-serving" class="sb-view" hidden>
+        <section class="sb-controls" aria-label="Simulation controls">
+          <div class="sb-control">
+            <div class="sb-control-title">Batching</div>
+            <div class="sb-tabs" role="group" aria-label="Batching policy">
+              <button class="sb-tab" data-batching="static" aria-pressed="false">Static</button>
+              <button class="sb-tab" data-batching="continuous" aria-pressed="true">Continuous</button>
+            </div>
           </div>
-        </div>
-        <div class="sb-step-strip" id="sb-step-strip" aria-label="Engine step timeline"></div>
+          <div class="sb-control">
+            <div class="sb-control-title">KV allocation</div>
+            <div class="sb-tabs" role="group" aria-label="KV allocation">
+              <button class="sb-tab" data-allocator="contiguous" aria-pressed="false">Reserved</button>
+              <button class="sb-tab" data-allocator="paged" aria-pressed="true">Paged</button>
+            </div>
+          </div>
+          <div class="sb-control">
+            <div class="sb-control-title">Traffic</div>
+            <div class="sb-tabs" role="group" aria-label="Traffic preset">
+              <button class="sb-tab" data-workload="mixed" aria-pressed="true">Mixed</button>
+              <button class="sb-tab" data-workload="burst" aria-pressed="false">Burst</button>
+              <button class="sb-tab" data-workload="long" aria-pressed="false">Long</button>
+            </div>
+          </div>
+          <div class="sb-control">
+            <label for="sb-budget">Token budget <span id="sb-budget-value">16</span></label>
+            <input id="sb-budget" type="range" min="8" max="32" step="4" value="16">
+          </div>
+          <div class="sb-control">
+            <label for="sb-chunk">Prefill chunk <span id="sb-chunk-value">8</span></label>
+            <input id="sb-chunk" type="range" min="2" max="32" step="2" value="8">
+          </div>
+          <div class="sb-control">
+            <label for="sb-block-size">Tokens / block <span id="sb-block-size-value">4</span></label>
+            <input id="sb-block-size" type="range" min="2" max="8" step="2" value="4">
+          </div>
+        </section>
 
-        <div class="sb-focus-grid">
+        <div class="sb-story" aria-live="polite">
+          <div class="sb-story-icon">i</div>
+          <div><strong id="sb-story-title">Continuous + paged:</strong> <span id="sb-story-text"></span></div>
+          <div class="sb-model-pill">educational cost model · 40 KV blocks</div>
+        </div>
+
+        <section class="sb-metrics" aria-live="polite">
+          <div class="sb-metric"><span class="sb-metric-name">Output throughput</span>
+            <div class="sb-metric-line"><span class="sb-metric-value" id="sb-throughput">—</span><span
+                class="sb-metric-delta" id="sb-throughput-delta"></span></div><span class="sb-metric-note">generated
+              tokens / sim-sec</span>
+          </div>
+          <div class="sb-metric"><span class="sb-metric-name">Median TTFT</span>
+            <div class="sb-metric-line"><span class="sb-metric-value" id="sb-ttft50">—</span><span
+                class="sb-metric-delta" id="sb-ttft50-delta"></span></div><span class="sb-metric-note">arrival → first
+              streamed token</span>
+          </div>
+          <div class="sb-metric"><span class="sb-metric-name">p95 TTFT</span>
+            <div class="sb-metric-line"><span class="sb-metric-value" id="sb-ttft95">—</span><span
+                class="sb-metric-delta" id="sb-ttft95-delta"></span></div><span class="sb-metric-note">tail queue +
+              prefill wait</span>
+          </div>
+          <div class="sb-metric"><span class="sb-metric-name">Median ITL</span>
+            <div class="sb-metric-line"><span class="sb-metric-value" id="sb-itl50">—</span><span
+                class="sb-metric-delta" id="sb-itl50-delta"></span></div><span class="sb-metric-note">decode
+              token-to-token gap</span>
+          </div>
+          <div class="sb-metric"><span class="sb-metric-name">KV slot efficiency</span>
+            <div class="sb-metric-line"><span class="sb-metric-value" id="sb-kv-efficiency">—</span><span
+                class="sb-metric-delta" id="sb-kv-delta"></span></div><span class="sb-metric-note">live tokens ÷
+              occupied slots</span>
+          </div>
+        </section>
+
+        <main class="sb-main">
+          <div class="sb-section-head">
+            <div>
+              <h2>Engine-step trace</h2>
+              <p>Each card is one GPU iteration. Height shows how much of the token budget did useful work.</p>
+            </div>
+            <div class="sb-legend">
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-prefill)"></i>Prefill</span>
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-decode)"></i>Decode</span>
+              <span class="sb-key"><i class="sb-swatch" style="background:var(--sb-idle)"></i>Unused budget</span>
+            </div>
+          </div>
+          <div class="sb-step-strip" id="sb-step-strip" aria-label="Engine step timeline"></div>
+
+          <div class="sb-focus-grid">
+            <section class="sb-panel">
+              <div class="sb-engine-head">
+                <div>
+                  <h3 id="sb-engine-title">Inside engine step 1</h3>
+                  <p class="sb-panel-sub" id="sb-engine-sub"></p>
+                </div><span class="sb-engine-time" id="sb-engine-time"></span>
+              </div>
+              <div class="sb-flow">
+                <div class="sb-flow-box">
+                  <div class="sb-flow-label">Waiting queue <span class="sb-flow-count" id="sb-waiting-count">0</span>
+                  </div>
+                  <div class="sb-chip-list" id="sb-waiting"></div>
+                </div>
+                <div class="sb-arrow">→</div>
+                <div class="sb-flow-box is-gpu">
+                  <div class="sb-flow-label">GPU token budget <span class="sb-flow-count" id="sb-budget-count">0 /
+                      16</span></div>
+                  <div class="sb-budget-bar" id="sb-budget-bar"></div>
+                  <div class="sb-work-list" id="sb-work-list"></div>
+                </div>
+                <div class="sb-arrow">→</div>
+                <div class="sb-flow-box">
+                  <div class="sb-flow-label">Streaming / done <span class="sb-flow-count" id="sb-stream-count">0</span>
+                  </div>
+                  <div class="sb-chip-list" id="sb-streaming"></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="sb-panel sb-sweep-wrap">
+              <div class="sb-sweep-head">
+                <div>
+                  <h3>Chunk-size operating curve</h3>
+                  <p class="sb-panel-sub">Click a point to apply its chunk size.</p>
+                </div>
+                <div class="sb-tabs" role="group" aria-label="Sweep X axis">
+                  <button class="sb-tab" data-sweepx="ttft95" aria-pressed="true">p95 TTFT</button>
+                  <button class="sb-tab" data-sweepx="itl50" aria-pressed="false">ITL</button>
+                </div>
+              </div>
+              <svg id="sb-sweep" viewBox="0 0 310 160" role="img"
+                aria-label="Throughput versus latency across prefill chunk sizes"></svg>
+              <div class="sb-sweep-note"><span>smaller<br>smoother ITL</span><span>← chunk size
+                  →</span><span>larger<br>fewer launches</span></div>
+            </section>
+          </div>
+        </main>
+
+        <div class="sb-stepper">
+          <div class="sb-playset">
+            <button class="sb-icon-btn" id="sb-prev" type="button" aria-label="Previous step">◀</button>
+            <button class="sb-icon-btn" id="sb-play" type="button" aria-label="Play animation">▶</button>
+            <button class="sb-icon-btn" id="sb-next" type="button" aria-label="Next step">▶|</button>
+          </div>
+          <input id="sb-scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Engine step">
+          <div class="sb-time" id="sb-time">step 1 / 1</div>
+        </div>
+
+        <div class="sb-bottom">
           <section class="sb-panel">
-            <div class="sb-engine-head"><div><h3 id="sb-engine-title">Inside engine step 1</h3><p class="sb-panel-sub" id="sb-engine-sub"></p></div><span class="sb-engine-time" id="sb-engine-time"></span></div>
-            <div class="sb-flow">
-              <div class="sb-flow-box"><div class="sb-flow-label">Waiting queue <span class="sb-flow-count" id="sb-waiting-count">0</span></div><div class="sb-chip-list" id="sb-waiting"></div></div>
-              <div class="sb-arrow">→</div>
-              <div class="sb-flow-box is-gpu"><div class="sb-flow-label">GPU token budget <span class="sb-flow-count" id="sb-budget-count">0 / 16</span></div><div class="sb-budget-bar" id="sb-budget-bar"></div><div class="sb-work-list" id="sb-work-list"></div></div>
-              <div class="sb-arrow">→</div>
-              <div class="sb-flow-box"><div class="sb-flow-label">Streaming / done <span class="sb-flow-count" id="sb-stream-count">0</span></div><div class="sb-chip-list" id="sb-streaming"></div></div>
+            <h3>Physical KV-cache blocks</h3>
+            <p class="sb-panel-sub" id="sb-kv-note">Paged allocation maps logical request blocks onto any free physical
+              block.</p>
+            <div class="sb-kv-summary" id="sb-kv-summary"></div>
+            <div class="sb-block-pool" id="sb-block-pool"></div>
+            <div class="sb-block-table-list" id="sb-block-tables"></div>
+          </section>
+          <section class="sb-panel">
+            <h3>Request lifecycle</h3>
+            <p class="sb-panel-sub">Queue → prefill → first token → iterative decode → release. The outline follows the
+              selected step.</p>
+            <div class="sb-lifecycle-wrap">
+              <div class="sb-lifecycle" id="sb-lifecycle"></div>
             </div>
           </section>
-
-          <section class="sb-panel sb-sweep-wrap">
-            <h3>Chunk-size operating curve</h3>
-            <p class="sb-panel-sub">Same traffic, scheduler, budget, and cache. Click a point to apply its chunk size.</p>
-            <svg id="sb-sweep" viewBox="0 0 310 160" role="img" aria-label="Throughput versus p95 TTFT across prefill chunk sizes"></svg>
-            <div class="sb-sweep-note"><span>smaller<br>fairer slices</span><span>← chunk size →</span><span>larger<br>fewer launches</span></div>
-          </section>
         </div>
-      </main>
 
-      <div class="sb-stepper">
-        <div class="sb-playset">
-          <button class="sb-icon-btn" id="sb-prev" type="button" aria-label="Previous step">◀</button>
-          <button class="sb-icon-btn" id="sb-play" type="button" aria-label="Play animation">▶</button>
-          <button class="sb-icon-btn" id="sb-next" type="button" aria-label="Next step">▶|</button>
-        </div>
-        <input id="sb-scrub" type="range" min="0" max="1" step="1" value="0" aria-label="Engine step">
-        <div class="sb-time" id="sb-time">step 1 / 1</div>
+        <div class="sb-footnote"><strong>How to read the numbers.</strong> This is a deterministic teaching model, not a
+          GPU benchmark. Prefill becomes more efficient at larger token batches; every engine step has launch/scheduling
+          overhead; decode is protected first; paged KV grows on demand while “reserved” KV claims each request’s
+          maximum length up front. Use it to reason about mechanisms and trends, then measure the real engine on target
+          hardware.</div>
       </div>
-
-      <div class="sb-bottom">
-        <section class="sb-panel">
-          <h3>Physical KV-cache blocks</h3>
-          <p class="sb-panel-sub" id="sb-kv-note">Paged allocation maps logical request blocks onto any free physical block.</p>
-          <div class="sb-kv-summary" id="sb-kv-summary"></div>
-          <div class="sb-block-pool" id="sb-block-pool"></div>
-          <div class="sb-block-table-list" id="sb-block-tables"></div>
-        </section>
-        <section class="sb-panel">
-          <h3>Request lifecycle</h3>
-          <p class="sb-panel-sub">Queue → prefill → first token → iterative decode → release. The outline follows the selected step.</p>
-          <div class="sb-lifecycle-wrap"><div class="sb-lifecycle" id="sb-lifecycle"></div></div>
-        </section>
-      </div>
-
-      <div class="sb-footnote"><strong>How to read the numbers.</strong> This is a deterministic teaching model, not a GPU benchmark. Prefill becomes more efficient at larger token batches; every engine step has launch/scheduling overhead; decode is protected first; paged KV grows on demand while “reserved” KV claims each request’s maximum length up front. Use it to reason about mechanisms and trends, then measure the real engine on target hardware.</div>
     </div>
   </div>
 
   <script>
     (() => {
-      const COLORS = ["#00a387", "#7c3aed", "#e27120", "#1687d9", "#d64b78", "#6e9b2f", "#b05cc6", "#b88713", "#287b72", "#ca5549"];
-      const BLOCK_COUNT = 40;
-      const WORKLOADS = {
-        mixed: [
-          [0, 10, 8], [0, 22, 5], [3, 6, 12], [7, 30, 4], [11, 14, 9],
-          [15, 4, 7], [20, 26, 5], [25, 8, 10], [31, 18, 6], [38, 5, 8]
-        ],
-        burst: [
-          [0, 8, 8], [0, 14, 6], [0, 20, 5], [0, 6, 10], [1, 24, 4],
-          [1, 10, 7], [2, 18, 6], [2, 5, 10], [3, 28, 4], [3, 12, 8]
-        ],
-        long: [
-          [0, 42, 5], [2, 8, 10], [5, 36, 4], [8, 12, 8], [12, 48, 4],
-          [17, 6, 10], [22, 32, 5], [28, 10, 8]
-        ]
-      };
-
       const root = document.getElementById("sb-lab");
-      const q = selector => root.querySelector(selector);
-      const qa = selector => [...root.querySelectorAll(selector)];
-      const els = {
-        budget: q("#sb-budget"), chunk: q("#sb-chunk"), blockSize: q("#sb-block-size"),
-        budgetValue: q("#sb-budget-value"), chunkValue: q("#sb-chunk-value"), blockSizeValue: q("#sb-block-size-value"),
-        storyTitle: q("#sb-story-title"), storyText: q("#sb-story-text"), throughput: q("#sb-throughput"),
-        ttft50: q("#sb-ttft50"), ttft95: q("#sb-ttft95"), kvEfficiency: q("#sb-kv-efficiency"),
-        throughputDelta: q("#sb-throughput-delta"), ttft50Delta: q("#sb-ttft50-delta"), ttft95Delta: q("#sb-ttft95-delta"), kvDelta: q("#sb-kv-delta"),
-        stepStrip: q("#sb-step-strip"), engineTitle: q("#sb-engine-title"), engineSub: q("#sb-engine-sub"), engineTime: q("#sb-engine-time"),
-        waitingCount: q("#sb-waiting-count"), waiting: q("#sb-waiting"), budgetCount: q("#sb-budget-count"), budgetBar: q("#sb-budget-bar"), workList: q("#sb-work-list"),
-        streamCount: q("#sb-stream-count"), streaming: q("#sb-streaming"), sweep: q("#sb-sweep"), scrub: q("#sb-scrub"),
-        prev: q("#sb-prev"), play: q("#sb-play"), next: q("#sb-next"), time: q("#sb-time"),
-        kvNote: q("#sb-kv-note"), kvSummary: q("#sb-kv-summary"), blockPool: q("#sb-block-pool"), blockTables: q("#sb-block-tables"), lifecycle: q("#sb-lifecycle")
-      };
+      const q = s => root.querySelector(s);
+      const qa = s => [...root.querySelectorAll(s)];
 
-      let state = { batching: "continuous", allocator: "paged", workload: "mixed", budget: 16, chunk: 8, blockSize: 4, step: 0, timer: null, result: null };
-
+      // ==================== THEME ====================
       function getPreferredTheme() {
         const saved = localStorage.getItem("sb-theme");
         if (saved) return saved;
@@ -523,7 +1710,7 @@
           const scheme = window.parent.document.body.getAttribute("data-md-color-scheme");
           if (scheme === "slate") return "dark";
           if (scheme === "default") return "light";
-        } catch (e) { /* standalone page */ }
+        } catch (e) { /* standalone */ }
         return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
 
@@ -548,7 +1735,326 @@
           if (scheme === "default") applyTheme("light");
         });
         observer.observe(window.parent.document.body, { attributes: true, attributeFilter: ["data-md-color-scheme"] });
-      } catch (e) { /* cross-origin parent */ }
+      } catch (e) { /* cross-origin */ }
+
+      // ==================== MODE SWITCHER ====================
+      function setMode(mode) {
+        const isKV = mode === "kv-cache";
+        q("#view-kv-cache").hidden = !isKV;
+        q("#view-serving").hidden = isKV;
+        q("#mode-kv").setAttribute("aria-selected", String(isKV));
+        q("#mode-serving").setAttribute("aria-selected", String(!isKV));
+        if (history.replaceState) history.replaceState(null, "", `#${mode}`);
+      }
+
+      qa("[data-mode]").forEach(btn => btn.addEventListener("click", () => setMode(btn.dataset.mode)));
+      const initialHash = window.location.hash.replace("#", "");
+      setMode(initialHash === "serving" ? "serving" : "kv-cache");
+
+      // ==================== TAB 1: KV CACHE & CHUNKED PREFILL ====================
+      const ARCHS = {
+        mha: { name: "MHA", elems: 8192, label: "32 KV heads · 2·H·d_h = 8192", cacheDesc: "K and V pairs [B, 32, T, 128]", banks: ["K", "V"] },
+        gqa: { name: "GQA-8", elems: 2048, label: "8 KV heads · 2·H_kv·d_h = 2048", cacheDesc: "K and V pairs [B, 8, T, 128]", banks: ["K", "V"] },
+        mla: { name: "MLA", elems: 576, label: "latent + pos key · d_c+d_R = 576", cacheDesc: "shared latent c_t (512) + k^R_t (64)", banks: ["c", "kR"] },
+        mqa: { name: "MQA", elems: 256, label: "1 KV head · 2·d_h = 256", cacheDesc: "single K/V pair [B, 1, T, 128]", banks: ["K", "V"] }
+      };
+
+      let kvState = { mode: "chunked", arch: "mha", P: 6, C: 3, n: 3, maskBug: "ok", step: 0, timer: null, steps: [] };
+
+      function tokenName(idx, P) {
+        return idx < P ? `x${idx + 1}` : `y${idx - P + 1}`;
+      }
+
+      function buildKVSteps() {
+        const { mode, P, C, n } = kvState;
+        const steps = [];
+        if (mode === "naive") {
+          for (let i = 0; i < n; i++) {
+            const len = P + i;
+            steps.push({
+              kind: i === 0 ? "prefill" : "naive",
+              label: `Step ${i + 1}`,
+              cachedBefore: 0,
+              newCount: len,
+              totalAfter: len,
+              recomputed: i === 0 ? 0 : len - 1,
+              emitted: `y${i + 1}`
+            });
+          }
+        } else if (mode === "cached") {
+          steps.push({ kind: "prefill", label: "Prefill", cachedBefore: 0, newCount: P, totalAfter: P, recomputed: 0, emitted: "y1" });
+          for (let i = 1; i < n; i++) {
+            const T = P + i - 1;
+            steps.push({ kind: "decode", label: `Decode ${i}`, cachedBefore: T, newCount: 1, totalAfter: T + 1, recomputed: 0, emitted: `y${i + 1}` });
+          }
+        } else {
+          let done = 0, cIdx = 1;
+          while (done < P) {
+            const take = Math.min(C, P - done);
+            const isLast = done + take >= P;
+            steps.push({
+              kind: "prefill",
+              label: `Chunk ${cIdx}`,
+              cachedBefore: done,
+              newCount: take,
+              totalAfter: done + take,
+              recomputed: 0,
+              emitted: isLast ? "y1" : "—"
+            });
+            done += take;
+            cIdx++;
+          }
+          for (let i = 1; i < n; i++) {
+            const T = P + i - 1;
+            steps.push({ kind: "decode", label: `Decode ${i}`, cachedBefore: T, newCount: 1, totalAfter: T + 1, recomputed: 0, emitted: `y${i + 1}` });
+          }
+        }
+        kvState.steps = steps;
+        if (kvState.step >= steps.length) kvState.step = steps.length - 1;
+      }
+
+      function renderKVTab() {
+        buildKVSteps();
+        const { mode, arch, P, C, n, maskBug, steps } = kvState;
+        const a = ARCHS[arch];
+        const cur = steps[kvState.step];
+
+        q("#kv-prompt-val").textContent = P;
+        q("#kv-chunk-val").textContent = C;
+        q("#kv-decode-val").textContent = n;
+        q("#kv-chunk").disabled = mode !== "chunked";
+        q("#kv-scrub").max = Math.max(0, steps.length - 1);
+        q("#kv-scrub").value = kvState.step;
+        q("#kv-time").textContent = `step ${kvState.step + 1} / ${steps.length}`;
+        q("#kv-arch-pill").textContent = `7B-shaped · ${a.label}`;
+
+        const storyBox = q("#kv-story");
+        const bugActive = maskBug === "bug" && cur.cachedBefore > 0 && cur.newCount > 1;
+        storyBox.classList.toggle("is-warn", bugActive);
+        if (bugActive) {
+          q("#kv-story-title").textContent = "Mask offset bug exposed!";
+          q("#kv-story-text").textContent = `A 0-based square mask aligns new queries (${cur.cachedBefore}..${cur.totalAfter - 1}) against columns 0..${cur.newCount - 1}, blinding them to the cached prefix and breaking causality.`;
+        } else if (mode === "naive") {
+          q("#kv-story-title").textContent = "Naive decoding (no cache):";
+          q("#kv-story-text").textContent = "Every forward pass reprocesses the entire prefix from position 0. Earlier keys and values are mathematically unchanged but thrown away after each step.";
+        } else if (mode === "cached") {
+          q("#kv-story-title").textContent = "Standard prefill + cached decode:";
+          q("#kv-story-text").textContent = `Prefill processes all ${P} prompt tokens once; each decode step projects only 1 new token, appends it at position T, and scans all cached keys.`;
+        } else {
+          q("#kv-story-title").textContent = "Chunked prefill + cached decode:";
+          q("#kv-story-text").textContent = `Prompt (${P} tok) is split into chunks of ≤${C} tokens. Each chunk continues positions at T and slices rows T..T+N−1 of the causal mask across all T+N keys.`;
+        }
+
+        const naiveProj = Array.from({ length: n }, (_, i) => P + i).reduce((s, x) => s + x, 0);
+        const curProj = steps.reduce((s, st) => s + st.newCount, 0);
+        const bytesPerTok = 32 * a.elems * 2;
+        const reqMiB = (bytesPerTok * 4096) / (1024 * 1024);
+        const maxReqs = Math.floor((24 * 1024) / reqMiB);
+        const mhaReqs = Math.floor((24 * 1024) / 2048);
+
+        q("#kv-m-proj").textContent = `${curProj}`;
+        const projDelta = q("#kv-m-proj-delta");
+        if (mode === "naive") {
+          projDelta.textContent = "baseline";
+          projDelta.classList.add("is-worse");
+        } else {
+          const ratio = (naiveProj / Math.max(curProj, 1)).toFixed(1);
+          projDelta.textContent = `${ratio}× fewer`;
+          projDelta.classList.remove("is-worse");
+        }
+        q("#kv-m-proj-note").textContent = mode === "naive" ? `sum(P+i−1) for P=${P}, n=${n}` : `P + (n−1) vs ${naiveProj} naive`;
+
+        q("#kv-m-pertok").textContent = bytesPerTok >= 1024 * 512 ? `${(bytesPerTok / (1024 * 1024)).toFixed(2)} MiB` : `${Math.round(bytesPerTok / 1024)} KiB`;
+        const ptDelta = q("#kv-m-pertok-delta");
+        ptDelta.textContent = arch === "mha" ? "1×" : `${(8192 / a.elems).toFixed(1)}× smaller`;
+        ptDelta.classList.remove("is-worse");
+
+        q("#kv-m-req").textContent = reqMiB >= 1024 ? `${(reqMiB / 1024).toFixed(1)} GiB` : `${Math.round(reqMiB)} MiB`;
+        q("#kv-m-req-delta").textContent = `${a.name}`;
+
+        q("#kv-m-conc").textContent = `${maxReqs}`;
+        q("#kv-m-conc-delta").textContent = arch === "mha" ? "baseline" : `${(maxReqs / mhaReqs).toFixed(1)}× vs MHA`;
+
+        q("#kv-step-strip").innerHTML = steps.map((st, idx) => {
+          const pill = st.kind === "decode" ? "decode" : "prefill";
+          return `<button type="button" class="kv-step-card ${idx === kvState.step ? "is-selected" : ""}" data-kvstep="${idx}">
+            <div class="kv-step-top"><span>${st.label}</span><span class="sb-phase-pill ${pill}">${st.kind === "decode" ? "DEC" : "PRE"}</span></div>
+            <div class="kv-step-body">Q: ${st.newCount} · K: ${st.totalAfter}</div>
+            <div class="kv-step-meta">cache ${st.cachedBefore}→${st.totalAfter} · emit ${st.emitted}</div>
+          </button>`;
+        }).join("");
+
+        const total = cur.totalAfter;
+        const T = cur.cachedBefore;
+        const N = cur.newCount;
+        q("#kv-mask-title").textContent = `Causal mask at ${cur.label} (${N} queries × ${total} keys)`;
+        q("#kv-pos-badge").textContent = mode === "naive"
+          ? `pos 0..${total - 1}`
+          : `pos ${T}${N > 1 ? `..${total - 1}` : ""}`;
+        q("#kv-mask-sub").textContent = mode === "naive"
+          ? "Full square mask recomputed from 0; orange cells duplicate earlier steps."
+          : bugActive
+            ? "BUG: unshifted 0-based square mask ignores cached columns!"
+            : N === 1
+              ? "Single decode query attends to every cached position (all-ones row)."
+              : T === 0
+                ? `Empty cache: standard square causal mask on rows 0..${total - 1}.`
+                : `Active rows ${T}..${total - 1} attend to cached 0..${T - 1} plus causal chunk.`;
+
+        let html = `<div class="kv-mask-grid" style="grid-template-columns: 32px repeat(${total}, 24px)">`;
+        html += `<div class="kv-axis-cell">q\\k</div>`;
+        for (let c = 0; c < total; c++) {
+          const cls = c >= T ? (cur.kind === "decode" ? "is-decode" : "is-active") : "";
+          html += `<div class="kv-axis-cell ${cls}">${tokenName(c, P)}</div>`;
+        }
+        for (let r = 0; r < total; r++) {
+          const isNewRow = r >= T;
+          const rCls = isNewRow ? (cur.kind === "decode" ? "is-decode" : "is-active") : "";
+          html += `<div class="kv-axis-cell ${rCls}">${tokenName(r, P)}</div>`;
+          for (let c = 0; c < total; c++) {
+            const causal = c <= r;
+            let cls = "is-masked", sym = "";
+            if (mode === "naive") {
+              if (causal) {
+                const isRecomp = kvState.step > 0 && r < total - 1;
+                cls = isRecomp ? "is-recomp" : "is-active";
+                sym = isRecomp ? "↺" : "1";
+              }
+            } else if (!isNewRow) {
+              cls = causal ? "is-cached" : "is-masked";
+            } else {
+              if (maskBug === "bug" && T > 0 && N > 1) {
+                const localR = r - T;
+                const buggyVis = c <= localR;
+                if (buggyVis !== causal) { cls = "is-bug"; sym = "!"; }
+                else if (buggyVis) { cls = "is-active"; sym = "1"; }
+              } else if (causal) {
+                cls = cur.kind === "decode" ? "is-active-dec" : "is-active";
+                sym = "1";
+              }
+            }
+            html += `<div class="kv-cell ${cls}" title="q=${tokenName(r, P)} (pos ${r}) → k=${tokenName(c, P)} (pos ${c})">${sym}</div>`;
+          }
+        }
+        html += `</div>`;
+        q("#kv-mask-wrap").innerHTML = html;
+
+        q("#kv-cache-title").textContent = mode === "naive" ? "No persistent KV cache (recomputed each step)" : `Layer-local cache (${a.name})`;
+        q("#kv-cache-sub").textContent = mode === "naive" ? "All K and V projections are discarded after logits are produced." : a.cacheDesc;
+        q("#kv-shape-badge").textContent = mode === "naive" ? "cache: none" : `T = ${total}`;
+
+        q("#kv-cache-rows").innerHTML = a.banks.map(bank => {
+          const slots = Array.from({ length: total }, (_, idx) => {
+            let cls = "";
+            if (mode === "naive") cls = idx < total - 1 && kvState.step > 0 ? "is-recomp" : "is-new";
+            else if (idx >= T) cls = cur.kind === "decode" ? "is-new-dec" : "is-new";
+            return `<span class="kv-slot ${cls}" title="pos ${idx}">${tokenName(idx, P)}</span>`;
+          }).join("");
+          return `<div class="kv-bank">
+            <div class="kv-bank-head"><span><strong>${bank}</strong> tensor</span><span>${mode === "naive" ? "ephemeral" : `positions 0..${total - 1}`}</span></div>
+            <div class="kv-slots">${slots}</div>
+          </div>`;
+        }).join("");
+
+        const maxScale = 48;
+        const limitPct = (24 / maxScale) * 100;
+        const reqGiB = reqMiB / 1024;
+        q("#kv-vram-bars").innerHTML = [1, 4, 16].map(B => {
+          const kvGiB = B * reqGiB;
+          const totalGiB = 14 + kvGiB;
+          const wPct = (14 / maxScale) * 100;
+          const kvPct = Math.min(100 - wPct, (kvGiB / maxScale) * 100);
+          return `<div class="kv-vram-row">
+            <span>B = ${B}</span>
+            <div class="kv-vram-track" title="Weights: 14 GiB + KV (${B}×): ${kvGiB.toFixed(2)} GiB = ${totalGiB.toFixed(1)} GiB">
+              <div class="kv-vram-weights" style="width:${wPct}%">W 14G</div>
+              <div class="kv-vram-kv" style="width:${kvPct}%">${kvGiB >= 3 ? `KV ${kvGiB.toFixed(0)}G` : ""}</div>
+              <div class="kv-vram-limit" style="left:${limitPct}%" title="24 GiB GPU"></div>
+            </div>
+            <span style="color:${totalGiB > 24 ? "var(--sb-warn)" : "var(--sb-heading)"}">${totalGiB.toFixed(1)} GiB</span>
+          </div>`;
+        }).join("");
+      }
+
+      function stopKV() {
+        if (kvState.timer) clearInterval(kvState.timer);
+        kvState.timer = null;
+        q("#kv-play").textContent = "▶";
+      }
+
+      qa("[data-kvmode]").forEach(btn => btn.addEventListener("click", () => {
+        stopKV();
+        kvState.mode = btn.dataset.kvmode;
+        kvState.step = 0;
+        qa("[data-kvmode]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
+        renderKVTab();
+      }));
+      qa("[data-arch]").forEach(btn => btn.addEventListener("click", () => {
+        kvState.arch = btn.dataset.arch;
+        qa("[data-arch]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
+        renderKVTab();
+      }));
+      qa("[data-maskbug]").forEach(btn => btn.addEventListener("click", () => {
+        kvState.maskBug = btn.dataset.maskbug;
+        qa("[data-maskbug]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
+        renderKVTab();
+      }));
+      q("#kv-prompt").addEventListener("input", e => { stopKV(); kvState.P = +e.target.value; kvState.step = 0; renderKVTab(); });
+      q("#kv-chunk").addEventListener("input", e => { stopKV(); kvState.C = +e.target.value; kvState.step = 0; renderKVTab(); });
+      q("#kv-decode").addEventListener("input", e => { stopKV(); kvState.n = +e.target.value; kvState.step = 0; renderKVTab(); });
+      q("#kv-scrub").addEventListener("input", e => { stopKV(); kvState.step = +e.target.value; renderKVTab(); });
+      q("#kv-prev").addEventListener("click", () => { stopKV(); kvState.step = Math.max(0, kvState.step - 1); renderKVTab(); });
+      q("#kv-next").addEventListener("click", () => { stopKV(); kvState.step = Math.min(kvState.steps.length - 1, kvState.step + 1); renderKVTab(); });
+      q("#kv-play").addEventListener("click", () => {
+        if (kvState.timer) { stopKV(); return; }
+        if (kvState.step >= kvState.steps.length - 1) kvState.step = 0;
+        q("#kv-play").textContent = "⏸";
+        kvState.timer = setInterval(() => {
+          kvState.step++;
+          if (kvState.step >= kvState.steps.length - 1) { kvState.step = kvState.steps.length - 1; stopKV(); }
+          renderKVTab();
+        }, 700);
+      });
+      q("#kv-step-strip").addEventListener("click", e => {
+        const card = e.target.closest("[data-kvstep]");
+        if (!card) return;
+        stopKV();
+        kvState.step = +card.dataset.kvstep;
+        renderKVTab();
+      });
+
+      // ==================== TAB 2: PAGED ATTENTION & CONTINUOUS BATCHING ====================
+      const COLORS = ["#00a387", "#7c3aed", "#e27120", "#1687d9", "#d64b78", "#6e9b2f", "#b05cc6", "#b88713", "#287b72", "#ca5549"];
+      const BLOCK_COUNT = 40;
+      const WORKLOADS = {
+        mixed: [
+          [0, 10, 8], [0, 22, 5], [3, 6, 12], [7, 30, 4], [11, 14, 9],
+          [15, 4, 7], [20, 26, 5], [25, 8, 10], [31, 18, 6], [38, 5, 8]
+        ],
+        burst: [
+          [0, 8, 8], [0, 14, 6], [0, 20, 5], [0, 6, 10], [1, 24, 4],
+          [1, 10, 7], [2, 18, 6], [2, 5, 10], [3, 28, 4], [3, 12, 8]
+        ],
+        long: [
+          [0, 42, 5], [2, 8, 10], [5, 36, 4], [8, 12, 8], [12, 48, 4],
+          [17, 6, 10], [22, 32, 5], [28, 10, 8]
+        ]
+      };
+
+      const els = {
+        budget: q("#sb-budget"), chunk: q("#sb-chunk"), blockSize: q("#sb-block-size"),
+        budgetValue: q("#sb-budget-value"), chunkValue: q("#sb-chunk-value"), blockSizeValue: q("#sb-block-size-value"),
+        storyTitle: q("#sb-story-title"), storyText: q("#sb-story-text"), throughput: q("#sb-throughput"),
+        ttft50: q("#sb-ttft50"), ttft95: q("#sb-ttft95"), itl50: q("#sb-itl50"), kvEfficiency: q("#sb-kv-efficiency"),
+        throughputDelta: q("#sb-throughput-delta"), ttft50Delta: q("#sb-ttft50-delta"), ttft95Delta: q("#sb-ttft95-delta"), itl50Delta: q("#sb-itl50-delta"), kvDelta: q("#sb-kv-delta"),
+        stepStrip: q("#sb-step-strip"), engineTitle: q("#sb-engine-title"), engineSub: q("#sb-engine-sub"), engineTime: q("#sb-engine-time"),
+        waitingCount: q("#sb-waiting-count"), waiting: q("#sb-waiting"), budgetCount: q("#sb-budget-count"), budgetBar: q("#sb-budget-bar"), workList: q("#sb-work-list"),
+        streamCount: q("#sb-stream-count"), streaming: q("#sb-streaming"), sweep: q("#sb-sweep"), scrub: q("#sb-scrub"),
+        prev: q("#sb-prev"), play: q("#sb-play"), next: q("#sb-next"), time: q("#sb-time"),
+        kvNote: q("#sb-kv-note"), kvSummary: q("#sb-kv-summary"), blockPool: q("#sb-block-pool"), blockTables: q("#sb-block-tables"), lifecycle: q("#sb-lifecycle")
+      };
+
+      let state = { batching: "continuous", allocator: "paged", workload: "mixed", budget: 16, chunk: 8, blockSize: 4, sweepX: "ttft95", step: 0, timer: null, result: null };
 
       function percentile(values, p) {
         if (!values.length) return 0;
@@ -562,7 +2068,7 @@
         return WORKLOADS[workload].map((r, i) => ({
           id: String.fromCharCode(65 + i), color: COLORS[i % COLORS.length], arrival: r[0], prompt: r[1], output: r[2],
           promptDone: 0, generated: 0, phase: "future", blocks: [], stored: 0, admitted: null,
-          firstToken: null, finished: null, statusByStep: []
+          firstToken: null, lastTokenTime: null, itls: [], finished: null, statusByStep: []
         }));
       }
 
@@ -667,8 +2173,6 @@
           }
 
           const prefills = active.filter(r => r.phase === "prefill");
-          // A request contributes at most one chunk per engine step. This is the
-          // fairness/launch-granularity knob that the chunk-size sweep exposes.
           for (const req of prefills) {
             if (remaining <= 0 || req.promptDone >= req.prompt) continue;
             const wanted = Math.min(config.chunk, req.prompt - req.promptDone, remaining);
@@ -694,10 +2198,13 @@
               if (req.promptDone >= req.prompt && req.firstToken === null) {
                 req.generated = 1;
                 req.firstToken = endTime;
+                req.lastTokenTime = endTime;
                 firstThisStep.push(req.id);
                 req.phase = req.generated >= req.output ? "done" : "decode";
               }
             } else {
+              if (req.lastTokenTime !== null) req.itls.push(endTime - req.lastTokenTime);
+              req.lastTokenTime = endTime;
               req.generated++;
               if (req.generated >= req.output) req.phase = "done";
             }
@@ -738,6 +2245,7 @@
         }
 
         const ttfts = requests.filter(r => r.firstToken !== null).map(r => r.firstToken - r.arrival);
+        const allItls = requests.flatMap(r => r.itls);
         const totalOutput = requests.reduce((n, r) => n + r.generated, 0);
         const elapsed = Math.max(time, 1e-6);
         return {
@@ -745,6 +2253,7 @@
           metrics: {
             throughput: totalOutput / elapsed * 1000,
             ttft50: percentile(ttfts, .5), ttft95: percentile(ttfts, .95),
+            itl50: percentile(allItls, .5),
             kvEfficiency: allocatedArea ? efficiencyArea / allocatedArea : 1,
             gpuFill: snapshots.length ? snapshots.reduce((n, s) => n + (config.budget - s.idle) / config.budget, 0) / snapshots.length : 0
           }
@@ -783,11 +2292,13 @@
         els.throughput.textContent = `${Math.round(m.throughput)}`;
         els.ttft50.textContent = formatMs(m.ttft50);
         els.ttft95.textContent = formatMs(m.ttft95);
+        els.itl50.textContent = formatMs(m.itl50);
         els.kvEfficiency.textContent = `${Math.round(m.kvEfficiency * 100)}%`;
         const baseline = simulate({ ...state, batching: "static", allocator: "contiguous" }).metrics;
         formatDelta(els.throughputDelta, m.throughput, baseline.throughput);
         formatDelta(els.ttft50Delta, m.ttft50, baseline.ttft50, true);
         formatDelta(els.ttft95Delta, m.ttft95, baseline.ttft95, true);
+        formatDelta(els.itl50Delta, m.itl50, baseline.itl50, true);
         formatDelta(els.kvDelta, m.kvEfficiency, baseline.kvEfficiency);
       }
 
@@ -864,33 +2375,32 @@
       }
 
       function renderSweep() {
+        const xKey = state.sweepX;
+        const xAxisLabel = xKey === "itl50" ? "median ITL →" : "p95 TTFT →";
         const allChunks = Array.from({ length: state.budget / 2 }, (_, i) => (i + 1) * 2);
         const chunks = allChunks.length <= 8 ? allChunks : [...new Set(Array.from({ length: 8 }, (_, i) => allChunks[Math.round(i * (allChunks.length - 1) / 7)]))];
         if (!chunks.includes(state.chunk)) chunks.push(state.chunk);
         chunks.sort((a, b) => a - b);
         const rawPoints = chunks.map(chunk => ({ chunk, chunkMax: chunk, ...simulate({ ...state, chunk }).metrics }));
-        // Once a chunk saturates the step token budget, larger values can be
-        // operationally identical. Collapse those points instead of drawing
-        // unreadable labels on top of one another.
         const points = [];
         rawPoints.forEach(point => {
-          const same = points.find(p => Math.abs(p.throughput - point.throughput) < .05 && Math.abs(p.ttft95 - point.ttft95) < .05);
+          const same = points.find(p => Math.abs(p.throughput - point.throughput) < .05 && Math.abs(p[xKey] - point[xKey]) < .05);
           if (same) same.chunkMax = point.chunk;
           else points.push(point);
         });
-        const xs = points.map(p => p.ttft95), ys = points.map(p => p.throughput);
+        const xs = points.map(p => p[xKey]), ys = points.map(p => p.throughput);
         const xMin = Math.min(...xs) * .94, xMax = Math.max(...xs) * 1.06;
         const yMin = Math.min(...ys) * .94, yMax = Math.max(...ys) * 1.06;
         const px = x => 42 + (x - xMin) / Math.max(xMax - xMin, 1e-6) * 252;
         const py = y => 128 - (y - yMin) / Math.max(yMax - yMin, 1e-6) * 100;
-        const path = points.map((p, i) => `${i ? "L" : "M"}${px(p.ttft95).toFixed(1)},${py(p.throughput).toFixed(1)}`).join(" ");
+        const path = points.map((p, i) => `${i ? "L" : "M"}${px(p[xKey]).toFixed(1)},${py(p.throughput).toFixed(1)}`).join(" ");
         let svg = '<line class="sb-chart-grid" x1="42" y1="28" x2="294" y2="28"></line><line class="sb-chart-grid" x1="42" y1="78" x2="294" y2="78"></line><line class="sb-chart-axis" x1="42" y1="128" x2="294" y2="128"></line><line class="sb-chart-axis" x1="42" y1="28" x2="42" y2="128"></line>';
         svg += `<path class="sb-chart-path" d="${path}"></path>`;
-        svg += `<text class="sb-chart-text" x="42" y="143">${xMin.toFixed(0)}ms</text><text class="sb-chart-text" x="294" y="143" text-anchor="end">${xMax.toFixed(0)}ms</text><text class="sb-chart-text" x="36" y="31" text-anchor="end">${yMax.toFixed(0)}</text><text class="sb-chart-text" x="36" y="128" text-anchor="end">${yMin.toFixed(0)}</text><text class="sb-chart-label" x="168" y="157" text-anchor="middle">p95 TTFT →</text><text class="sb-chart-label" x="8" y="78" text-anchor="middle" transform="rotate(-90 8 78)">output tok/s →</text>`;
+        svg += `<text class="sb-chart-text" x="42" y="143">${xMin.toFixed(1)}ms</text><text class="sb-chart-text" x="294" y="143" text-anchor="end">${xMax.toFixed(1)}ms</text><text class="sb-chart-text" x="36" y="31" text-anchor="end">${yMax.toFixed(0)}</text><text class="sb-chart-text" x="36" y="128" text-anchor="end">${yMin.toFixed(0)}</text><text class="sb-chart-label" x="168" y="157" text-anchor="middle">${xAxisLabel}</text><text class="sb-chart-label" x="8" y="78" text-anchor="middle" transform="rotate(-90 8 78)">output tok/s →</text>`;
         svg += points.map(p => {
           const current = state.chunk >= p.chunk && state.chunk <= p.chunkMax;
           const label = p.chunkMax > p.chunk ? `${p.chunk}+` : String(p.chunk);
-          return `<g><circle class="sb-chart-dot ${current ? "is-current" : ""}" data-chunk="${p.chunk}" cx="${px(p.ttft95)}" cy="${py(p.throughput)}" r="${current ? 5 : 3.5}"><title>chunk ${label}: ${p.throughput.toFixed(0)} tok/s, p95 TTFT ${p.ttft95.toFixed(1)} ms</title></circle><text class="sb-chart-text" x="${px(p.ttft95)}" y="${py(p.throughput) - 7}" text-anchor="middle">${label}</text></g>`;
+          return `<g><circle class="sb-chart-dot ${current ? "is-current" : ""}" data-chunk="${p.chunk}" cx="${px(p[xKey])}" cy="${py(p.throughput)}" r="${current ? 5 : 3.5}"><title>chunk ${label}: ${p.throughput.toFixed(0)} tok/s, ${xAxisLabel.replace(" →", "")} ${p[xKey].toFixed(1)} ms</title></circle><text class="sb-chart-text" x="${px(p[xKey])}" y="${py(p.throughput) - 7}" text-anchor="middle">${label}</text></g>`;
         }).join("");
         els.sweep.innerHTML = svg;
       }
@@ -904,7 +2414,6 @@
 
       function rebuild() {
         stop();
-        // A per-request chunk cannot exceed the whole engine-step budget.
         els.chunk.max = state.budget;
         if (state.chunk > state.budget) {
           state.chunk = state.budget;
@@ -938,6 +2447,11 @@
         qa("[data-workload]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
         rebuild();
       }));
+      qa("[data-sweepx]").forEach(btn => btn.addEventListener("click", () => {
+        state.sweepX = btn.dataset.sweepx;
+        qa("[data-sweepx]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
+        renderSweep();
+      }));
       els.budget.addEventListener("input", () => { state.budget = +els.budget.value; rebuild(); });
       els.chunk.addEventListener("input", () => { state.chunk = +els.chunk.value; rebuild(); });
       els.blockSize.addEventListener("input", () => { state.blockSize = +els.blockSize.value; rebuild(); });
@@ -968,6 +2482,7 @@
         rebuild();
       });
 
+      renderKVTab();
       rebuild();
     })();
   </script>

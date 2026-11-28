@@ -177,10 +177,11 @@ dedicated continuous-batching and PagedAttention simulator:
 !!! tip "Interactive Visualization Lab"
     Compare static and continuous batching, reserved and paged KV allocation,
     and mixed, bursty, or long-prompt traffic. Change the token budget, prefill
-    chunk size, and KV block size while tracking throughput, TTFT, request
-    lifecycles, and physical block tables step by step.
+    chunk size, and KV block size while tracking throughput, TTFT, median ITL,
+    request lifecycles, and physical block tables step by step (or switch to the
+    Module 9 tab to inspect single-request KV caching and chunked prefill masks).
 
-    [:material-play-circle-outline: Launch Continuous Batching & PagedAttention Simulator](../demos/continuous-batching.html){ .md-button .md-button--primary target="_blank" }
+    [:material-play-circle-outline: Launch KV Cache & Serving Lab](../demos/continuous-batching.html#serving){ .md-button .md-button--primary target="_blank" }
 
 ## Schedule tokens, not request count
 
