@@ -44,7 +44,12 @@ the layer outputs, keys or values at positions \(1,\ldots,t\). The new token
 may attend to the past; the past may not attend to the new token.
 
 Therefore the model can store old K/V tensors once and compute only the new
-token's projections at the next decode step.
+token's projections at the next decode step. To emit \(n\) tokens after a prompt
+of length \(P\), naive decoding pushes
+\(\sum_{i=1}^{n}(P+i-1) \approx nP + n^2/2\) token-positions through every
+layer, whereas cached decoding projects each token once: \(P + (n - 1)\)
+positions (for \(P = 512, n = 512\), roughly \(393{,}000\) vs \(1{,}023\)
+positions).
 
 <div class="formula-highlight" markdown>
 
@@ -162,12 +167,83 @@ For a Llama-2-7B-shaped configuration with \(L=32\), \(H_{kv}=32\),
 = 524{,}288 \text{ bytes}
 \]
 
-or 512 KiB per cached token. A 4096-token context needs about 2 GiB of KV
-cache for one sequence, before allocator/block overhead. Batch 16 would require
-about 32 GiB.
+or 0.5 MiB per cached token. A 4096-token context needs 2 GiB of KV
+cache for one sequence, before allocator/block overhead. Sixteen concurrent
+requests at \(T=4096\) require 32 GiB of KV state alone—more than the
+~14 GiB of BF16 model weights.
 
 This calculation explains why the cache, rather than the model weights, can
 limit serving concurrency.
+
+## Cache layout choices
+
+Because the output length is unknown in advance, how a growing cache is
+allocated matters as much as its raw byte count. A simple educational cache can
+preallocate
+
+```text
+[batch, layers, kv_heads, max_context, head_dim]
+```
+
+or keep one K/V tensor per layer. Production kernels often prefer different
+orders for contiguous head/token access and vectorized loads.
+
+<figure markdown="span">
+  ![Concatenation copies the cache into a larger buffer each step, preallocation reserves idle capacity up front, and paged attention allocates fixed-size blocks on demand through a block table.](../assets/figures/kv-cache-allocation.svg){ loading=lazy }
+  <figcaption>Three allocation strategies for a growing KV cache; paged attention is developed in Module 10.</figcaption>
+</figure>
+
+### Append with concatenation
+
+- simplest to understand;
+- repeatedly allocates and copies growing tensors;
+- obscures the intended benefit in a benchmark.
+
+### Preallocated contiguous cache
+
+- write K/V into position `cache_position`;
+- avoids repeated reallocation;
+- reserves the maximum length up front;
+- wastes capacity when request lengths vary.
+
+### Paged cache
+
+- allocates fixed-size token blocks on demand;
+- maps logical positions through a block table;
+- reduces external fragmentation and leaves slack only in the last block;
+- requires specialized attention kernels and a cache manager.
+
+Paged allocation is a serving-system topic (Module 10); the mathematical K/V
+values remain the same.
+
+## Why cached decode is often bandwidth-bound
+
+Prefill processes \(P\) tokens at once, reusing the model weights across all
+\(P\) tokens in dense matrix-matrix products (high arithmetic intensity,
+compute-bound). Decode produces only one new token per sequence, turning those
+operations into skinny vector-matrix products while still reading:
+
+- a large fraction of the model weights;
+- all visible KV entries for each active sequence;
+- small new-token activations.
+
+\[
+t_{\text{decode}} \gtrsim \frac{\text{weight bytes read} + \text{KV bytes read}}{BW_{\text{effective}}}
+\]
+
+Increasing the batch of concurrent sequences increases weight reuse and
+throughput, but also consumes more KV memory and may worsen latency. Shrinking
+per-token KV bytes therefore helps twice: it raises **concurrency** (capacity)
+and reduces **bytes moved per decode step** (speed).
+
+This is the serving trade-off developed in Module 10:
+
+```text
+larger active batch
+  → better weight reuse and throughput
+  → more cache residency and scheduling delay
+  → potentially worse per-request latency
+```
 
 ## MHA, MQA and GQA
 
@@ -206,6 +282,11 @@ with [DeepSeek-V2](https://arxiv.org/abs/2405.04434), moves along a different
 axis: it keeps a distinct key and value for every head, but makes all of them
 linear readouts of one small latent per token, and caches the latent instead
 of K and V.
+
+<figure markdown="span">
+  ![Layer input x_t projects into a shared latent c_t and a RoPE positional key k^R_t, which are cached per token. Per-head content keys and values are linear readouts of c_t and are not cached.](../assets/figures/mla-latent-cache.svg){ loading=lazy }
+  <figcaption>MLA caches only the shared latent \(c_t\) and positional key \(k^R_t\) (\(d_c + d_R\) elements per token and layer).</figcaption>
+</figure>
 
 For a layer input \(x_t\) and head \(i\):
 
@@ -255,8 +336,8 @@ Write \(e\) for the elements cached per token and per layer, so that
 | --- | --- | ---: | ---: | ---: |
 | MHA | K/V pair per head | \(2H_qd_h\) | 8192 | 2 GiB |
 | GQA | K/V pair per KV head | \(2H_{kv}d_h\) | 2048 | 512 MiB |
-| MQA | one K/V pair | \(2d_h\) | 256 | 64 MiB |
 | MLA | latent + positional key | \(d_c+d_R\) | 576 | 144 MiB |
+| MQA | one K/V pair | \(2d_h\) | 256 | 64 MiB |
 
 The example uses \(L=32\), \(H_q=32\), \(d_h=128\) and BF16, GQA with
 \(H_{kv}=8\), and MLA with \(d_c=4d_h=512\) and \(d_R=d_h/2=64\), the ratios
@@ -269,68 +350,18 @@ heads, while each head still has its own keys and values.
     GQA's sharing pattern, the latent is part of the architecture and is
     trained in.
 
-## Why cached decode is often bandwidth-bound
-
-At every decode step the GPU must read:
-
-- a large fraction of the model weights;
-- all visible KV entries for each active sequence;
-- small new-token activations.
-
-The step produces only one new token per sequence. Compared with training or
-prefill, the effective token batch presented to large linear layers is small,
-so weight reuse is limited. Increasing the batch of concurrent sequences
-increases reuse and throughput, but also consumes more KV memory and may worsen
-latency.
-
-This is the serving trade-off developed in Module 10:
-
-```text
-larger active batch
-  → better weight reuse and throughput
-  → more cache residency and scheduling delay
-  → potentially worse per-request latency
-```
-
-## Cache layout choices
-
-A simple educational cache can preallocate
-
-```text
-[batch, layers, kv_heads, max_context, head_dim]
-```
-
-or keep one K/V tensor per layer. Production kernels often prefer different
-orders for contiguous head/token access and vectorized loads.
-
-### Append with concatenation
-
-- simplest to understand;
-- repeatedly allocates and copies growing tensors;
-- obscures the intended benefit in a benchmark.
-
-### Preallocated contiguous cache
-
-- write K/V into position `cache_position`;
-- avoids repeated reallocation;
-- reserves the maximum length up front;
-- wastes capacity when request lengths vary.
-
-### Paged cache
-
-- allocates fixed-size token blocks on demand;
-- maps logical positions through a block table;
-- reduces external fragmentation and enables block sharing;
-- requires specialized attention kernels and a cache manager.
-
-Paged allocation is a serving-system topic; the mathematical K/V values remain
-the same.
-
 ## Position and mask correctness
 
-When the model receives one decode token, its local tensor index is zero but
-its absolute sequence position is \(t\). Learned absolute embeddings and RoPE
-must use the cache offset, not restart from position zero.
+When the model receives \(N_{\text{new}}\) new tokens after \(T\) cached tokens
+(0-indexed), their positions continue at \(T,\ldots,T+N_{\text{new}}-1\)—they
+never restart at zero. Learned absolute embeddings and RoPE must use this cache
+offset, and the attention mask must take rows \(T,\ldots,T+N_{\text{new}}-1\) of
+the full causal matrix across all \(T+N_{\text{new}}\) key columns.
+
+<figure markdown="span">
+  ![7 by 7 causal matrix where T=4 positions are cached and 3 new queries use rows T through T+2 across all T+3 columns.](../assets/figures/kv-cache-mask-offset.svg){ loading=lazy }
+  <figcaption>With \(T\) cached tokens, new queries use rows \(T,\ldots,T+N_{\text{new}}-1\) of the causal mask across all \(T+N_{\text{new}}\) keys.</figcaption>
+</figure>
 
 For a single unpadded sequence, a new query at the end may attend to every
 cached key, so no triangular mask is needed inside the \(1\times T\) row.
@@ -373,7 +404,9 @@ For a fixed prompt and model in evaluation mode:
 2. prefill the cache on the same prompt;
 3. decode one token at a time with explicit position offsets;
 4. compare cached and uncached logits, not only sampled token IDs;
-5. repeat across multiple lengths, batch sizes and cache boundaries.
+5. feed a prompt in **two chunks**: a wrong causal mask offset passes every
+   single-token decode step and fails here;
+6. repeat across multiple lengths, batch sizes and cache boundaries.
 
 Use greedy decoding for the end-to-end token test. Its tokens should agree when
 the winning logit remains stable; near ties can change the argmax even when

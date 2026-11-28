@@ -35,73 +35,84 @@
 {Test cached generation against a full-prefix reference.}
 
 % ---------------------------------------------------------------- 15 min
-\section{Why caching works: prefill and decode}
+\section{From inference to cached decoding}
+
+\begin{frame}{Inference: generate one token at a time}
+  \small Inference uses a trained model with fixed weights to continue a prompt.\par
+  \vspace{8pt}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize,align=center},
+      inp/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=2.2cm,minimum height=.85cm},
+      model/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=2.15cm,minimum height=.85cm},
+      result/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=2.05cm,minimum height=.85cm},
+    arr/.style={-{Stealth[length=4pt]},thick,draw=themeink}]
+    \node[inp] (prompt) at (0,1.6) {prompt tokens\\$x_1,x_2,x_3$};
+    \node[model] (forward) at (3.0,1.6) {model forward\\fixed weights};
+    \node[result] (logits) at (6.0,1.6) {next-token scores\\last position};
+    \node[result] (select) at (9.0,1.6) {select token\\$y_1$};
+    \draw[arr] (prompt)--(forward);
+    \draw[arr] (forward)--(logits);
+    \draw[arr] (logits)--(select);
+    \draw[arr,leafreddraw] (select.south) -- ++(0,-.62) -| (prompt.south);
+    \node[fill=white,inner sep=3pt,text=leafreddraw,font=\scriptsize\bfseries] at (4.5,.55) {append $y_1$, then repeat};
+  \end{tikzpicture}
+  \par\vspace{8pt}
+  \begin{block}{The generation loop}
+    Run the model on the available context, select a token from the last position's scores, append it, and repeat until a stop token or length limit.
+  \end{block}
+  \footnotesize Selection can be greedy or sampled. The model's weights do not change during generation.
+\end{frame}
 
 \begin{frame}{Naive decoding recomputes the unchanged prefix}
   \centering
-  \begin{tikzpicture}[x=.75cm,y=.75cm,every node/.style={font=\scriptsize,align=center},
-    tok/.style={draw=themebluedraw,fill=themebluebg,minimum width=.75cm,minimum height=.7cm},
-    new/.style={draw=leafreddraw,fill=leafredbg,minimum width=.75cm,minimum height=.7cm}]
-    \node[anchor=east,font=\small\bfseries] at (-.85,2.7) {step 1};
-    \node[anchor=east,font=\small\bfseries] at (-.85,1.6) {step 2};
-    \node[anchor=east,font=\small\bfseries] at (-.85,.5) {step 3};
-    \foreach \x/\v in {0/$x_1$,1/$x_2$,2/$x_3$}{\node[tok] at (\x,2.7) {\v}; \node[tok] at (\x,1.6) {\v}; \node[tok] at (\x,.5) {\v};}
-    \node[new] at (3,1.6) {$y_1$}; \node[new] at (3,.5) {$y_1$}; \node[new] at (4,.5) {$y_2$};
-    \draw[-{Stealth[length=4pt]},thick] (2.5,2.7)--(5.4,2.7) node[right]{sample $y_1$};
-    \draw[-{Stealth[length=4pt]},thick] (3.5,1.6)--(5.4,1.6) node[right]{sample $y_2$};
-    \draw[-{Stealth[length=4pt]},thick] (4.5,.5)--(5.4,.5) node[right]{sample $y_3$};
-  \end{tikzpicture}
-  \par\vspace{5pt}
-  \begin{block}{Why the prefix never changes}
-    With a causal mask, position $j$ attends only to positions $\le j$. With fixed weights and causal attention, earlier states and their keys and values are unchanged mathematically. Different floating-point execution paths can differ slightly.
-  \end{block}
-  \footnotesize Example: three prompt tokens and two generated tokens, with fixed weights.
-\end{frame}
-
-\begin{frame}{Cached attention at one layer}
-  \centering
-  \begin{tikzpicture}[x=1cm,y=1cm,scale=.88,transform shape,every node/.style={font=\scriptsize,align=center},
-    input/.style={draw=leafreddraw,fill=leafredbg,minimum width=1.5cm,minimum height=.8cm},
-    proj/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.35cm,minimum height=.7cm},
-    cache/.style={draw=accentdarkdraw,fill=accentdarkbg,minimum width=3.4cm,minimum height=1.1cm},
-    attn/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.75cm,minimum height=.9cm},
-    arrow/.style={-{Stealth[length=4pt,width=3pt]},thick}]
-    \node[input] (xt) at (0,1.45) {new token\\$x_t$};
-    \node[proj] (qt) at (2.25,2.35) {new $q_t$};
-    \node[proj] (kvt) at (2.25,.55) {$k_t,v_t$};
-    \node[cache] (cache) at (5.9,.55) {layer-local cache\\$K_{1:t-1},\ \color{leafreddraw}k_t$\\$V_{1:t-1},\ \color{leafreddraw}v_t$};
-    \node[attn] (attention) at (8.55,2.35) {attention\\$q_t$ with $K,V$};
-    \node[proj] (out) at (10.9,2.35) {output\\$o_t$};
-    \draw[arrow] (xt)--(qt); \draw[arrow] (xt)--(kvt);
-    \draw[arrow] (kvt)--(cache);
-    \node[font=\scriptsize,text=accentdark] at (3.56,.3) {append};
-    \draw[arrow] (qt)--(attention);
-    \draw[arrow,accentdarkdraw] (cache.north) -- ++(0,.35) -| (attention.south);
-    \draw[arrow] (attention)--(out);
+  \begin{tikzpicture}[x=.78cm,y=.78cm,every node/.style={font=\scriptsize,align=center},
+      tok/.style={draw=themebluedraw,fill=themebluebg,rounded corners=1.5pt,minimum width=.72cm,minimum height=.66cm},
+      recomp/.style={draw=neutrallight,fill=neutralbg,rounded corners=1.5pt,minimum width=.72cm,minimum height=.66cm,text=inkmuted},
+    new/.style={draw=leafreddraw,fill=leafredbg,rounded corners=1.5pt,minimum width=.72cm,minimum height=.66cm,text=signaldark,font=\scriptsize\bfseries}]
+    \node[anchor=east,font=\small\bfseries,text=themeink] at (-.75,2.7) {step 1};
+    \node[anchor=east,font=\small\bfseries,text=themeink] at (-.75,1.6) {step 2};
+    \node[anchor=east,font=\small\bfseries,text=themeink] at (-.75,.5) {step 3};
+    % Step 1: all fresh
+    \foreach \x/\v in {0/$x_1$,1/$x_2$,2/$x_3$}{\node[tok] at (\x,2.7) {\v};}
+    % Step 2: x1..x3 recomputed, y1 new
+    \foreach \x/\v in {0/$x_1$,1/$x_2$,2/$x_3$}{\node[recomp] at (\x,1.6) {\v};}
+    \node[new] at (3,1.6) {$y_1$};
+    % Step 3: x1..y1 recomputed, y2 new
+    \foreach \x/\v in {0/$x_1$,1/$x_2$,2/$x_3$,3/$y_1$}{\node[recomp] at (\x,.5) {\v};}
+    \node[new] at (4,.5) {$y_2$};
+    % Arrows
+    \draw[-{Stealth[length=4pt]},thick,themeink] (2.55,2.7)--(5.2,2.7) node[right,text=themeink]{forward $\rightarrow$ select $y_1$};
+    \draw[-{Stealth[length=4pt]},thick,themeink] (3.55,1.6)--(5.2,1.6) node[right,text=themeink]{forward $\rightarrow$ select $y_2$};
+    \draw[-{Stealth[length=4pt]},thick,themeink] (4.55,.5)--(5.2,.5) node[right,text=themeink]{forward $\rightarrow$ select $y_3$};
+    % Underbrace highlighting recomputed prefix
+    \draw[decorate,decoration={brace,amplitude=3.5pt,mirror},thick,inkmuted] (-.42,-.02)--(3.42,-.02)
+    node[midway,below=4pt,text=inkmuted,font=\scriptsize]{recomputed on every step};
+    \node[text=signaldark,font=\scriptsize\bfseries] at (4,-.42) {new};
   \end{tikzpicture}
   \par\vspace{4pt}
-  \[
-    o_t=\operatorname{softmax}\!\left(q_tK_{1:t}^{\top}/\sqrt{d_h}\right)V_{1:t}
-  \]
-  \footnotesize\raggedright Per layer, the cache is a pair $K,V$ of shape $[B,H,T,d_h]$, here with $T=t-1$. Only the new token is projected: its $k_t,v_t$ of shape $[B,H,1,d_h]$ are concatenated along the $T$ axis, and its query scans all $t$ positions.
+  \begin{block}{Why the prefix never changes}
+    With a causal mask, position $j$ attends only to positions $\le j$. With fixed weights and causal attention, earlier hidden states---and their keys and values---are unchanged mathematically. Different floating-point execution paths can differ slightly.
+  \end{block}
+  \footnotesize Can we compute each token's keys and values once, save them, and reuse them on every later step?
 \end{frame}
 
-\begin{frame}{One request: one prefill, then one token per step}
+\begin{frame}{Two phases: prefill once, then decode one token at a time}
   \centering
   \begin{tikzpicture}[scale=.9,transform shape,every node/.style={font=\scriptsize,align=center},
-    input/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.7cm,minimum height=.8cm},
-    compute/.style={draw=accentdarkdraw,fill=accentdarkbg,minimum width=1.8cm,minimum height=.8cm},
-    token/.style={draw=leafreddraw,fill=leafredbg,minimum width=1.0cm,minimum height=.8cm},
-    arr/.style={-{Stealth[length=4pt]},thick}]
-    \node[input] (p) at (0,1.9) {prompt\\$x_{1:P}$};
-    \node[compute] (prefill) at (2.5,1.9) {prefill\\$P$ queries};
-    \node[token] (y1) at (4.9,1.9) {sample\\$y_1$};
-    \node[compute] (decode) at (7.1,1.9) {decode\\1 query};
-    \node[token] (y2) at (9.4,1.9) {sample\\$y_2$};
-    \node[input,minimum width=3.5cm] (cache) at (4.8,.4) {per-layer KV cache\\prompt $\rightarrow$ prompt + $y_1$};
+      input/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.65cm,minimum height=.82cm},
+      compute/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=1.85cm,minimum height=.82cm},
+      token/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=1.15cm,minimum height=.82cm},
+      cachebox/.style={draw=accentvioletdraw,fill=accentvioletbg,rounded corners=2.5pt,minimum width=4.1cm,minimum height=.82cm},
+    arr/.style={-{Stealth[length=4pt]},thick,themeink}]
+    \node[input] (p) at (0,2.05) {prompt\\$x_{1:P}$};
+    \node[compute] (prefill) at (2.45,2.05) {\textbf{prefill}\\$P$ queries};
+    \node[token] (y1) at (4.85,2.05) {sample\\$y_1$};
+    \node[compute] (decode) at (7.25,2.05) {\textbf{decode}\\1 query};
+    \node[token] (y2) at (9.65,2.05) {sample\\$y_2$};
+    \node[cachebox] (cache) at (4.85,.35) {\textbf{per-layer KV cache}\\prompt $\rightarrow$ prompt + $y_1$};
     \draw[arr] (p)--(prefill); \draw[arr] (prefill)--(y1); \draw[arr] (y1)--(decode); \draw[arr] (decode)--(y2);
-    \draw[arr,accentvioletdraw] (prefill.south)--(cache.north west);
-    \draw[arr,accentvioletdraw] (cache.north east)--(decode.south);
+    \draw[arr,accentvioletdraw] (prefill.south) |- ([yshift=4pt]cache.west) node[pos=.25,left,font=\tiny\bfseries,text=accentviolet]{write $K,V$};
+    \draw[arr,accentvioletdraw] ([yshift=4pt]cache.east) -| (decode.south) node[pos=.75,right,font=\tiny\bfseries,text=accentviolet]{read + append};
   \end{tikzpicture}
   \par\vspace{6pt}
   \small
@@ -120,50 +131,107 @@
   $y_n$ is emitted and never fed back: the final cached length is $T=P+n-1$, and it must fit in the context window.
 \end{frame}
 
+\begin{frame}{Inside one layer during a decode step}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.88,transform shape,every node/.style={font=\scriptsize,align=center},
+      input/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=1.45cm,minimum height=.8cm},
+      proj/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.3cm,minimum height=.68cm},
+      slot/.style={draw=themebluedraw,fill=themebluebg,rounded corners=1.2pt,minimum width=.62cm,minimum height=.42cm,inner sep=1pt,font=\tiny},
+      slotv/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=1.2pt,minimum width=.62cm,minimum height=.42cm,inner sep=1pt,font=\tiny},
+      slotnew/.style={draw=leafreddraw,fill=leafredbg,rounded corners=1.2pt,minimum width=.62cm,minimum height=.42cm,inner sep=1pt,font=\tiny\bfseries,text=signaldark},
+      attn/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=1.85cm,minimum height=.85cm},
+    arrow/.style={-{Stealth[length=4pt,width=3pt]},thick,themeink}]
+    \node[input] (xt) at (0,1.55) {new token\\$x_t$};
+    \node[proj] (qt) at (2.15,2.45) {new $q_t$};
+    \node[proj] (kvt) at (2.15,.65) {$k_t,v_t$};
+    % Layer-local cache box with explicit slots
+    \draw[draw=accentdarkdraw,fill=panelbg,rounded corners=3pt,thick] (3.95,-.05) rectangle (7.95,1.45);
+    \node[font=\tiny\bfseries,text=accentdark] at (5.95,1.25) {layer-local cache $[B,H,T,d_h]$};
+    \node[font=\tiny\bfseries,text=themeblue] at (4.22,.82) {$K$};
+    \node[slot] at (4.78,.82) {$x_1$};
+    \node[slot] at (5.45,.82) {$x_2$};
+    \node[font=\tiny,text=inkmuted] at (6.02,.82) {$\cdots$};
+    \node[slot] at (6.62,.82) {$x_{t-1}$};
+    \node[slotnew] at (7.40,.82) {$k_t$};
+    \node[font=\tiny\bfseries,text=accentdark] at (4.22,.30) {$V$};
+    \node[slotv] at (4.78,.30) {$x_1$};
+    \node[slotv] at (5.45,.30) {$x_2$};
+    \node[font=\tiny,text=inkmuted] at (6.02,.30) {$\cdots$};
+    \node[slotv] at (6.62,.30) {$x_{t-1}$};
+    \node[slotnew] at (7.40,.30) {$v_t$};
+    \node[attn] (attention) at (9.0,2.45) {attention\\$q_t$ over $K_{1:t},V_{1:t}$};
+    \node[proj] (out) at (11.1,2.45) {output\\$o_t$};
+    \draw[arrow] (xt.east) -- (qt.west);
+    \draw[arrow] (xt.east) -- (kvt.west);
+    \draw[arrow,leafreddraw] (kvt.east) -- (3.95,.65) node[midway,below=2pt,font=\tiny\bfseries,text=signaldark]{append};
+    \draw[arrow] (qt.east) -- (attention.west);
+    \draw[arrow,accentdarkdraw] (5.95,1.45) -- (5.95,1.82) -| (attention.south);
+    \draw[arrow] (attention.east) -- (out.west);
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \[
+    o_t=\operatorname{softmax}\!\left(q_tK_{1:t}^{\top}/\sqrt{d_h}\right)V_{1:t}
+  \]
+  \footnotesize\raggedright
+  Only the new token is projected: $q_t,k_t,v_t$ have shape $[B,H,1,d_h]$. $k_t$ and $v_t$ append along the $T$ axis ($T=t-1\rightarrow t$); $q_t$ is never cached, and scans all $t$ positions. Each layer keeps its own $K,V$ pair.
+\end{frame}
+
 \begin{frame}{What the cache saves, and what it does not}
-  Token-positions pushed through the network to emit $n$ tokens after a prompt of $P$:
+  \small Token-positions pushed through the network to emit $n$ tokens after a prompt of $P$:
   \begin{columns}[t]
-    \begin{column}{0.47\linewidth}
+    \begin{column}{0.48\linewidth}
       \begin{alertblock}{Without cache}
         \[
           \sum_{i=1}^{n}(P+i-1)\;\approx\;nP+\tfrac{n^2}{2}
         \]
-        Every step reprocesses the whole prefix.
+        {\footnotesize Reprocesses the whole prefix.\par
+        \color{inkmuted}$P{=}512, n{=}512 \Rightarrow \approx 393\text{k}$ positions.\par}
       \end{alertblock}
     \end{column}
-    \begin{column}{0.47\linewidth}
+    \begin{column}{0.48\linewidth}
       \begin{block}{With cache}
         \[
           P+(n-1)
         \]
-        Every token is projected once, in every layer.
+        {\footnotesize Projects each token once per layer.\par
+        \color{inkmuted}$P{=}512, n{=}512 \Rightarrow 1{,}023$ ($\approx 384\times$ fewer).\par}
       \end{block}
     \end{column}
   \end{columns}
-  \vfill
+  \vspace{4pt}
+  \footnotesize
   \begin{itemize}
-      \setlength{\itemsep}{5pt}
-    \item \textbf{Not saved:} each decode query still scans all $T$ cached positions.
-    \item \textbf{The price:} the reused state must stay resident, per layer and per request.
+      \setlength{\itemsep}{3pt}
+    \item \textbf{Not saved:} each decode query still scans all $T$ cached positions in attention.
+    \item \textbf{The price:} $K,V$ grow with the prefix and stay resident in GPU memory, per layer and per request. How much memory does that take?
   \end{itemize}
 \end{frame}
 
 % ---------------------------------------------------------------- 15 min
 \section{Cache shapes, memory and bandwidth}
 
-\begin{frame}{From cache shape to bytes}
+\begin{frame}{From one layer to total cache bytes}
   \centering
-  \begin{tikzpicture}[x=.7cm,y=.62cm,every node/.style={font=\scriptsize,align=center}]
-    \foreach \y/\layer in {3/1,2/2,1/L}{
-      \node[anchor=east,font=\small\bfseries] at (-.6,\y+.25) {layer $\layer$};
-      \node[anchor=east] at (.5,\y+.25) {$K$}; \node[anchor=east] at (5.3,\y+.25) {$V$};
+  \begin{tikzpicture}[x=.74cm,y=.64cm,every node/.style={font=\scriptsize,align=center}]
+    \foreach \y/\layer in {3.3/1,2.3/2,0.8/L}{
+      \node[anchor=east,font=\small\bfseries,text=themeink] at (-.5,\y+.25) {layer $\layer$};
+      \node[anchor=east,text=themeblue,font=\scriptsize\bfseries] at (.55,\y+.25) {$K$};
+      \node[anchor=east,text=accentdark,font=\scriptsize\bfseries] at (5.35,\y+.25) {$V$};
       \foreach \i in {0,...,4}{
-        \fill[themebluebg,draw=themebluedraw] (.65+\i*.72,\y) rectangle (1.30+\i*.72,\y+.5);
-        \fill[accentdarkbg,draw=accentdarkdraw] (5.45+\i*.72,\y) rectangle (6.10+\i*.72,\y+.5);
+        \fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (.65+\i*.72,\y) rectangle (1.30+\i*.72,\y+.5);
+        \fill[accentdarkbg,draw=accentdarkdraw,rounded corners=1pt] (5.45+\i*.72,\y) rectangle (6.10+\i*.72,\y+.5);
       }
     }
-    \node[font=\scriptsize] at (2.4,.3) {cached positions $1\ldots T$};
-    \node[font=\scriptsize] at (7.2,.3) {cached positions $1\ldots T$};
+    \node[font=\small,text=inkmuted] at (-1.15,1.72) {$\vdots$};
+    \node[font=\small,text=inkmuted] at (2.4,1.72) {$\vdots$};
+    \node[font=\small,text=inkmuted] at (7.2,1.72) {$\vdots$};
+    % Braces for T positions and L layers
+    \draw[decorate,decoration={brace,amplitude=3pt,mirror},themebluedraw] (.65,.62)--(4.18,.62)
+    node[midway,below=3pt,font=\scriptsize,text=themeblue]{$T$ cached positions};
+    \draw[decorate,decoration={brace,amplitude=3pt,mirror},accentdarkdraw] (5.45,.62)--(8.98,.62)
+    node[midway,below=3pt,font=\scriptsize,text=accentdark]{$T$ cached positions};
+    \draw[decorate,decoration={brace,amplitude=3.5pt},themeink] (9.22,3.8)--(9.22,.8)
+    node[midway,right=4pt,font=\scriptsize,align=left,text=themeink]{$L$ layers\\per request};
   \end{tikzpicture}
   \par\vspace{4pt}
   \small\raggedright
@@ -176,49 +244,104 @@
   \end{block}
 \end{frame}
 
-\begin{frame}{Worked memory estimate}
-  Suppose $L=32$, $H=32$, $d_h=128$, BF16 ($b=2$):
-  \[
-    m_{\text{token}}=2\cdot32\cdot32\cdot128\cdot2=524{,}288\ \text{bytes}=0.5\ \text{MiB per token}
-  \]
-  One request at $T=4096$:
-  \[
-    M_{KV}=4096\cdot0.5\ \text{MiB}=2\ \text{GiB}
-  \]
+\begin{frame}{Worked memory estimate: cache bounds concurrency}
+  \small Suppose a 7B-shaped MHA model: $L=32$, $H=32$, $d_h=128$, BF16 ($b=2$):
+  {\small
+    \[
+      m_{\text{token}}=2\cdot32\cdot32\cdot128\cdot2=0.5\ \text{MiB/token}
+      \;\Longrightarrow\;
+      T=4096:\; M_{KV}=2\ \text{GiB/req}
+  \]}
+  \centering
+  \begin{tikzpicture}[x=.16cm,y=.68cm,every node/.style={font=\scriptsize}]
+    % Reference 24 GiB GPU line (drawn behind labels)
+    \draw[dashed,thick,accentdarkdraw] (24,-.3)--(24,3.05);
+    \node[anchor=south,text=accentdark,font=\tiny\bfseries] at (24,3.05) {24 GiB GPU};
+    % Horizontal stacked bar chart: weights (14 GiB) + KV cache (2, 8, 32 GiB)
+    \foreach \y/\lbl/\kv/\tot in {2.2/{$B=1$}/2/16, 1.1/{$B=4$}/8/22, 0.0/{$B=16$}/32/46}{
+      \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-1,\y+.3) {\lbl};
+      \fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (0,\y) rectangle (14,\y+.6);
+      \node[text=themeblue,font=\tiny\bfseries] at (7,\y+.3) {weights 14 GiB};
+      \fill[leafredbg,draw=leafreddraw,rounded corners=1pt] (14,\y) rectangle (14+\kv,\y+.6);
+      \ifnum\kv>4
+      \node[text=signaldark,font=\tiny\bfseries] at (14+\kv/2,\y+.3) {KV \kv{} GiB};
+      \fi
+      \node[anchor=west,text=themeink,font=\scriptsize,fill=white,inner sep=1.5pt] at (14+\kv+1,\y+.3) {\tot{} GiB};
+    }
+  \end{tikzpicture}
+  \par\vspace{4pt}
   \begin{alertblock}{Cache memory bounds concurrency}
-    Sixteen such requests need 32 GiB of KV state alone, before weights, workspaces, and fragmentation.
+    Sixteen requests at $T=4096$ need 32 GiB of KV state alone---more than the model weights, before workspaces and fragmentation.
   \end{alertblock}
 \end{frame}
 
-\begin{frame}{How should the cache grow?}
+\begin{frame}{How do we allocate a growing cache?}
+  \small The output length is unknown in advance. One layer, one request; each cell is one position in $K$ and $V$.\par
+  \vspace{5pt}
   \centering
-  \begin{tikzpicture}[x=.7cm,y=.7cm,every node/.style={font=\scriptsize,align=center}]
-    \node[anchor=east,font=\small\bfseries] at (-.25,3) {concatenate};
-    \node[anchor=east,font=\small\bfseries] at (-.25,1.75) {preallocate};
-    \node[anchor=east,font=\small\bfseries] at (-.25,.5) {paged};
-    \foreach \i in {0,...,3}{\fill[themebluebg,draw=themebluedraw] (\i,2.7) rectangle (\i+.88,3.3);}
-    \node[anchor=west] at (4.3,3) {grow by reallocating / copying};
-    \foreach \i in {0,...,3}{\fill[themebluebg,draw=themebluedraw] (\i,1.45) rectangle (\i+.88,2.05);}
-    \foreach \i in {4,...,7}{\draw[neutrallight,dashed] (\i,1.45) rectangle (\i+.88,2.05);}
-    \node[anchor=west] at (8.2,1.75) {reserved};
-    \foreach \i in {0,1,3,5}{\fill[accentdarkbg,draw=accentdarkdraw] (\i,.2) rectangle (\i+.88,.8);}
-    \node[anchor=west] at (6.2,.5) {map logical to physical blocks};
+  \begin{tikzpicture}[x=.82cm,y=.76cm,every node/.style={font=\scriptsize,align=center}]
+    % Row 1: Concatenate
+    \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-.3,3.35) {concatenate};
+    \foreach \i in {0,...,2}{\fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (\i,3.05) rectangle (\i+.85,3.62);}
+    \node[font=\tiny,text=inkmuted] at (1.42,2.78) {$T=3$};
+    \draw[-{Stealth[length=4pt]},thick,themeink] (3.15,3.34)--(4.35,3.34) node[midway,above=1pt,font=\tiny,text=signaldark]{copy + append};
+    \foreach \i in {0,...,3}{
+      \ifnum\i=3 \fill[leafredbg,draw=leafreddraw,rounded corners=1pt] (4.55+\i,3.05) rectangle (5.40+\i,3.62);
+      \else \fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (4.55+\i,3.05) rectangle (5.40+\i,3.62); \fi
+    }
+    \node[font=\tiny,text=inkmuted] at (6.48,2.78) {new buffer, $T=4$};
+
+    % Row 2: Preallocate
+    \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-.3,1.82) {preallocate};
+    \foreach \i in {0,...,3}{\fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (\i,1.52) rectangle (\i+.85,2.09);}
+    \foreach \i in {4,...,7}{\draw[neutrallight,dashed,rounded corners=1pt] (\i,1.52) rectangle (\i+.85,2.09);}
+    \node[font=\tiny,text=themeblue] at (1.92,1.25) {used: 4 positions};
+    \node[font=\tiny,text=inkmuted] at (5.92,1.25) {reserved (idle): 4 positions};
+
+    % Row 3: Paged (Module 10 preview)
+    \node[anchor=east,font=\scriptsize\bfseries,text=accentdark] at (-.3,.30) {paged (M10)};
+    \draw[draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt] (-.08,-.05) rectangle (2.93,.65);
+    \foreach \i in {0,...,2}{\fill[themebluebg,draw=themebluedraw,rounded corners=1pt] (\i,.02) rectangle (\i+.85,.58);}
+    \draw[draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt] (4.47,-.05) rectangle (7.48,.65);
+    \fill[leafredbg,draw=leafreddraw,rounded corners=1pt] (4.55,.02) rectangle (5.40,.58);
+    \foreach \i in {1,2}{\draw[neutrallight,dashed,rounded corners=1pt] (4.55+\i,.02) rectangle (5.40+\i,.58);}
+    \draw[-{Stealth[length=3.5pt]},thick,accentdarkdraw] (2.98,.30)--(4.42,.30) node[midway,above=1pt,font=\tiny,text=accentdark]{block table};
+    \node[font=\tiny,text=accentdark] at (1.42,-.32) {block A (full)};
+    \node[font=\tiny,text=accentdark] at (5.98,-.32) {block B (slack only in last block)};
   \end{tikzpicture}
-  \par\vspace{6pt}
-  \small Concatenation may repeatedly copy; preallocation reserves capacity; paging grows in blocks and adds indirection and last-block slack.
-  \par\footnotesize Module 10 follows multiple requests through a shared paged allocator.
+  \par\vspace{3pt}
+  \raggedright\footnotesize
+  \textbf{Concatenate:} allocates and copies the whole cache every step. \textbf{Preallocate:} writes in place, but reserves max context per request. \textbf{Next session (M10):} paged attention allocates fixed-size blocks on demand.
 \end{frame}
 
-\begin{frame}{Decode often reads far more bytes than it computes}
-  Each new token reads the cached state of every layer, for every active request. Batch-1 decode has little reuse across queries.
-  \begin{block}{Bandwidth model}
+\begin{frame}{Not just capacity: decode is often bandwidth-bound}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.9,transform shape,every node/.style={font=\scriptsize,align=center}]
+    % Left panel: Prefill
+    \draw[draw=panelborder,fill=panelbg,rounded corners=4pt] (0,0) rectangle (5.1,2.25);
+    \node[font=\small\bfseries,text=themeblue] at (2.55,1.95) {Prefill ($P$ tokens at once)};
+    \node[draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=1.6cm,minimum height=.72cm] (pw) at (1.25,.95) {weights\\read once};
+    \node[draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum width=1.95cm,minimum height=.72cm] (pc) at (3.75,.95) {matrix $\times$ matrix\\$P$ tokens reuse $W$};
+    \draw[-{Stealth[length=4pt]},thick,themeink] (pw)--(pc);
+    \node[font=\tiny\bfseries,text=accentdark] at (2.55,.26) {high arithmetic intensity $\rightarrow$ compute-bound};
+
+    % Right panel: Decode
+    \draw[draw=panelborder,fill=panelbg,rounded corners=4pt] (5.55,0) rectangle (11.15,2.25);
+    \node[font=\small\bfseries,text=signaldark] at (8.35,1.95) {Decode (1 new token / request)};
+    \node[draw=leafreddraw,fill=leafredbg,rounded corners=2pt,minimum width=2.25cm,minimum height=.72cm] (dw) at (7.0,.95) {weights + all $K,V$\\read every step};
+    \node[draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=1.95cm,minimum height=.72cm] (dc) at (9.85,.95) {vector $\times$ matrix\\1 token output};
+    \draw[-{Stealth[length=4pt]},thick,signaldark] (dw)--(dc);
+    \node[font=\tiny\bfseries,text=signaldark] at (8.35,.26) {low arithmetic intensity $\rightarrow$ bandwidth-bound};
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \begin{block}{Bandwidth lower bound}
     \[
       t_{\text{decode}}\gtrsim
       \frac{\text{weight bytes read}+\text{KV bytes read}}{BW_{\text{effective}}}
     \]
   \end{block}
-  \begin{alertblock}{Consequence}
-    Cache bytes affect capacity and can limit decode speed. The bottleneck depends on context length, batch, model and hardware; precision and layout also matter.
+  \begin{alertblock}{Why cache size matters twice}
+    Fewer KV bytes per token increases \textbf{concurrency} (capacity) and reduces \textbf{bytes moved per step} (speed). How can the model architecture shrink what is cached?
   \end{alertblock}
 \end{frame}
 
@@ -227,28 +350,33 @@
 
 \begin{frame}{MHA to GQA to MQA: share K/V across query heads}
   \centering
-  \begin{tikzpicture}[x=.75cm,y=.78cm,scale=.94,transform shape,every node/.style={font=\scriptsize,align=center},
-    query/.style={draw=themebluedraw,fill=themebluebg,minimum width=.65cm,minimum height=.52cm},
-    kv/.style={draw=accentdarkdraw,fill=accentdarkbg,minimum width=.7cm,minimum height=.52cm}]
-    \foreach \offset/\title/\group in {0/MHA/mha,4.4/GQA/gqa,8.8/MQA/mqa}{
-      \node[font=\small\bfseries] at (\offset+1.7,2.8) {\title};
-      \foreach \i in {0,...,3}{\node[query] (\group-q\i) at (\offset+.35+\i*.9,1.9) {$Q_{\i}$};}
+  \begin{tikzpicture}[x=.78cm,y=.78cm,scale=.93,transform shape,every node/.style={font=\scriptsize,align=center},
+      panel/.style={draw=panelborder,fill=panelbg,rounded corners=4pt},
+      query/.style={draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=.64cm,minimum height=.5cm},
+    kv/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum width=.68cm,minimum height=.5cm}]
+    \foreach \offset/\title/\group/\sub in {0/MHA/mha/{4 KV heads (1$\times$)}, 4.55/GQA/gqa/{2 KV heads ($\tfrac{1}{2}\times$)}, 9.1/MQA/mqa/{1 KV head ($\tfrac{1}{4}\times$)}}{
+      \draw[panel] (\offset-.18,-.58) rectangle (\offset+3.72,3.15);
+      \node[font=\small\bfseries,text=themeink] at (\offset+1.77,2.78) {\title};
+      \foreach \i in {0,...,3}{\node[query] (\group-q\i) at (\offset+.42+\i*.9,1.88) {$Q_{\i}$};}
+      \node[font=\scriptsize,text=inkmuted] at (\offset+1.77,-.22) {\sub};
     }
+    % MHA connections
     \foreach \i in {0,...,3}{
-      \node[kv] (mha-kv\i) at (.35+\i*.9,.65) {KV};
-      \draw[themebluedraw] (mha-q\i.south) -- (mha-kv\i.north);
+      \node[kv] (mha-kv\i) at (.42+\i*.9,.62) {KV};
+      \draw[-{Stealth[length=3.5pt]},themebluedraw] (mha-q\i.south) -- (mha-kv\i.north);
     }
-    \node[kv] (gqa-kv0) at (5.2,.65) {KV};
-    \node[kv] (gqa-kv1) at (7,.65) {KV};
-    \foreach \i in {0,1}{\draw[themebluedraw] (gqa-q\i.south) -- (gqa-kv0.north);}
-    \foreach \i in {2,3}{\draw[themebluedraw] (gqa-q\i.south) -- (gqa-kv1.north);}
-    \node[kv] (mqa-kv) at (10.5,.65) {KV};
-    \foreach \i in {0,...,3}{\draw[themebluedraw] (mqa-q\i.south) -- (mqa-kv.north);}
-    \node at (1.7,-.25) {4 KV heads}; \node at (6.1,-.25) {2 KV heads}; \node at (10.5,-.25) {1 KV head};
+    % GQA connections
+    \node[kv] (gqa-kv0) at (4.55+.87,.62) {KV};
+    \node[kv] (gqa-kv1) at (4.55+2.67,.62) {KV};
+    \foreach \i in {0,1}{\draw[-{Stealth[length=3.5pt]},themebluedraw] (gqa-q\i.south) -- (gqa-kv0.north);}
+    \foreach \i in {2,3}{\draw[-{Stealth[length=3.5pt]},themebluedraw] (gqa-q\i.south) -- (gqa-kv1.north);}
+    % MQA connections
+    \node[kv] (mqa-kv) at (9.1+1.77,.62) {KV};
+    \foreach \i in {0,...,3}{\draw[-{Stealth[length=3.5pt]},themebluedraw] (mqa-q\i.south) -- (mqa-kv.north);}
   \end{tikzpicture}
-  \par\vspace{6pt}
+  \par\vspace{5pt}
   \begin{block}{The cache scales with KV heads, not query heads}
-    Replace $H$ by $H_{kv}$ in $M_{KV}$: the cache shape becomes $[B,H_{kv},T,d_h]$. Here the relative memory is $1$, $1/2$, $1/4$; every query head keeps its own query.
+    Replace $H$ by $H_{kv}$ in $M_{KV}$: the cache shape becomes $[B,H_{kv},T,d_h]$. Every query head keeps its own query, while groups of query heads share K and V.
   \end{block}
   \footnotesize At $H_{kv}=1$ all heads share keys and values. The quality trade-off depends on model and training.
   \smallsource{MHA: \href{https://arxiv.org/abs/1706.03762}{Attention Is All You Need (2017)}; GQA: \href{https://arxiv.org/abs/2305.13245}{GQA (2023)}; MQA: \href{https://arxiv.org/abs/1911.02150}{One Write-Head Is All You Need (2019)}}
@@ -257,55 +385,51 @@
 \begin{frame}{MLA: cache one shared latent, not K/V per head}
   \centering
   \begin{tikzpicture}[x=1cm,y=1cm,scale=.9,transform shape,every node/.style={font=\scriptsize,align=center},
-    input/.style={draw=leafreddraw,fill=leafredbg,minimum width=1.3cm,minimum height=.8cm},
-    proj/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.5cm,minimum height=.7cm},
-    cache/.style={draw=accentdarkdraw,fill=accentdarkbg,minimum width=1.9cm,minimum height=.85cm},
-    ghost/.style={draw=neutrallight,dashed,minimum width=1.9cm,minimum height=.7cm},
-    arrow/.style={-{Stealth[length=4pt,width=3pt]},thick}]
+      input/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=1.35cm,minimum height=.8cm},
+      proj/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.55cm,minimum height=.68cm},
+      cache/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=2.05cm,minimum height=.82cm},
+      ghost/.style={draw=neutrallight,dashed,rounded corners=2.5pt,minimum width=1.95cm,minimum height=.68cm,text=inkmuted},
+    arrow/.style={-{Stealth[length=4pt,width=3pt]},thick,themeink}]
     \node[input] (x) at (0,1.5) {layer input\\$x_t$};
-    \node[proj] (down) at (2.5,2.3) {$W^{DKV}$};
-    \node[proj] (pos) at (2.5,.7) {$W^{KR}$, RoPE};
+    \node[proj] (down) at (2.45,2.3) {$W^{DKV}$};
+    \node[proj] (pos) at (2.45,.7) {$W^{KR}$, RoPE};
     \node[cache] (c) at (5.3,2.3) {latent $c_t$\\width $d_c$};
     \node[cache] (kr) at (5.3,.7) {positional key $k^R_t$\\width $d_R$};
-    \node[proj,minimum width=1.1cm] (uk) at (8.0,2.9) {$W^{UK}_i$};
-    \node[proj,minimum width=1.1cm] (uv) at (8.0,1.7) {$W^{UV}_i$};
-    \node[ghost] (kc) at (10.4,2.9) {content key $k^C_{t,i}$};
-    \node[ghost] (v) at (10.4,1.7) {value $v_{t,i}$};
-    \draw[arrow] (x)--(down); \draw[arrow] (x)--(pos);
-    \draw[arrow] (down)--(c); \draw[arrow] (pos)--(kr);
-    \draw[arrow,neutrallight] (c)--(uk); \draw[arrow,neutrallight] (c)--(uv);
-    \draw[arrow,neutrallight] (uk)--(kc); \draw[arrow,neutrallight] (uv)--(v);
-    \node[draw=accentdarkdraw,dashed,thick,inner sep=5pt,fit=(c)(kr)] (box) {};
-    \node[font=\scriptsize\bfseries,text=accentdark,anchor=north] at (box.south) {cached per token};
-    \node[font=\scriptsize,text=neutraldark,anchor=north] at (9.2,1.15) {per head $i$, width $d_h$\\not cached};
+    \node[proj,minimum width=1.15cm] (uk) at (8.05,2.9) {$W^{UK}_i$};
+    \node[proj,minimum width=1.15cm] (uv) at (8.05,1.7) {$W^{UV}_i$};
+    \node[ghost] (kc) at (10.5,2.9) {content key $k^C_{t,i}$};
+    \node[ghost] (v) at (10.5,1.7) {value $v_{t,i}$};
+    \draw[arrow] (x.east)--(down.west); \draw[arrow] (x.east)--(pos.west);
+    \draw[arrow] (down.east)--(c.west); \draw[arrow] (pos.east)--(kr.west);
+    \draw[arrow,neutrallight] (c.east)--(uk.west); \draw[arrow,neutrallight] (c.east)--(uv.west);
+    \draw[arrow,neutrallight] (uk.east)--(kc.west); \draw[arrow,neutrallight] (uv.east)--(v.west);
+    \node[draw=accentdarkdraw,dashed,thick,rounded corners=4pt,inner sep=6pt,fit=(c)(kr)] (box) {};
+    \node[font=\scriptsize\bfseries,text=accentdark,anchor=north] at (box.south) {cached per token ($d_c+d_R$)};
+    \node[font=\scriptsize,text=inkmuted,anchor=north] at (9.3,1.15) {per head $i$, width $d_h$\\not cached};
   \end{tikzpicture}
-  \par\vspace{3pt}
-  {\small Each token produces a shared latent and a positional key.\par}
-  \vspace{3pt}
+  \par\vspace{4pt}
   \begin{block}{Low-rank by construction}
-    \small Head-specific content keys and values are linear readouts of one shared latent with $d_c\ll H d_h$. The cache holds $d_c+d_R$ elements per token and layer.
+    \small Head-specific content keys and values are linear readouts of one shared latent with $d_c\ll H d_h$. The cache holds only $d_c+d_R$ elements per token and layer; position is kept separate so RoPE stays out of the linear content path.
   \end{block}
   \smallsource{MLA: \href{https://arxiv.org/abs/2405.04434}{DeepSeek-V2 (2024)}}
 \end{frame}
 
-
-
 \begin{frame}{Four designs, four per-token costs}
-  \small
-  \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{.31\linewidth}lrr@{}}
+  \footnotesize
+  \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{.25\linewidth}lrrl@{}}
     \toprule
-    Design & Cached per token, layer & Elements & Example & $T=4096$ \\
+    Design & Cached / token, layer & Elements $e$ & Example & $T=4096$ & Relative \\
     \midrule
-    MHA & K/V pair per head & $2\,H\,d_h$ & 8192 & 2 GiB \\
-    GQA & K/V pair per KV head & $2\,H_{kv}\,d_h$ & 2048 & 512 MiB \\
-    MQA & one K/V pair & $2\,d_h$ & 256 & 64 MiB \\
-    MLA & latent + positional key & $d_c+d_R$ & 576 & 144 MiB \\
+    MHA & K/V pair per head & $2\,H\,d_h$ & 8192 & 2 GiB & \tikz[baseline=-.4ex]\fill[leafreddraw,rounded corners=1pt] (0,0) rectangle (1.35,0.16); \\
+    GQA & K/V pair per KV head & $2\,H_{kv}\,d_h$ & 2048 & 512 MiB & \tikz[baseline=-.4ex]\fill[themebluedraw,rounded corners=1pt] (0,0) rectangle (0.34,0.16); \\
+    MLA & latent + pos. key & $d_c+d_R$ & 576 & 144 MiB & \tikz[baseline=-.4ex]\fill[accentdarkdraw,rounded corners=1pt] (0,0) rectangle (0.10,0.16); \\
+    MQA & one K/V pair & $2\,d_h$ & 256 & 64 MiB & \tikz[baseline=-.4ex]\fill[accentvioletdraw,rounded corners=1pt] (0,0) rectangle (0.05,0.16); \\
     \bottomrule
   \end{tabular}
-  \par\vspace{4pt}
-  \footnotesize Example: $L=32$, $H=32$, $d_h=128$, BF16; GQA with $H_{kv}=8$; MLA with $d_c=4d_h$ and $d_R=d_h/2$, the DeepSeek-V2 ratios.
   \par\vspace{5pt}
-  \small In general $M=L\,B\,T\,e\,b$, with $e$ the elements per token and layer. MLA costs as much as GQA with $2.25$ KV heads, while each head keeps its own keys and values.
+  \footnotesize Example: $L=32$, $H=32$, $d_h=128$, BF16; GQA with $H_{kv}=8$; MLA with $d_c=4d_h$ and $d_R=d_h/2$ (DeepSeek-V2 ratios).
+  \par\vspace{5pt}
+  \small In general $M=L\,B\,T\,e\,b$. MLA costs as much as GQA with $2.25$ KV heads, while every head keeps its own keys and values.
   \begin{alertblock}{A different design, not an exact compression}
     \small None of these can be applied exactly to an arbitrary pretrained MHA model: the sharing, or the latent, is part of the architecture and is trained in.
   \end{alertblock}
@@ -342,87 +466,123 @@
 
 \begin{frame}{Positions and mask continue from the cached length}
   \begin{columns}[c]
-    \begin{column}{0.60\linewidth}
+    \begin{column}{0.57\linewidth}
       \footnotesize
-      $T$ cached tokens, $N_{\text{new}}$ new ones, indices from 0:
+      $T$ cached tokens, $N_{\text{new}}$ new ones (0-indexed):
       \begin{itemize}
           \setlength{\itemsep}{3pt}
         \item \textbf{Positions:} new tokens take $T,\ldots,T+N_{\text{new}}-1$; they never restart at 0.
-        \item \textbf{Mask:} rows $T,\ldots,T+N_{\text{new}}-1$ of the causal matrix, all $T+N_{\text{new}}$ columns.
-        \item \textbf{One new token:} for an unpadded sequence, its row is all ones; no causal mask is needed.
-        \item \textbf{Square causal mask:} correct only when queries and keys start together, that is with an empty cache.
+        \item \textbf{Mask:} rows $T,\ldots,T+N_{\text{new}}-1$ of the causal matrix across all $T+N_{\text{new}}$ columns.
+        \item \textbf{One new token:} for an unpadded sequence, its row is all ones; no triangular mask is needed.
+        \item \textbf{Square causal mask:} valid only when queries and keys start together (empty cache).
       \end{itemize}
     \end{column}
-    \begin{column}{0.38\linewidth}
+    \begin{column}{0.41\linewidth}
       \centering
-      \begin{tikzpicture}[x=.36cm,y=.36cm,every node/.style={font=\scriptsize}]
-        % 7x7 causal matrix; T=4 cached, 3 new queries (rows 4..6)
+      \begin{tikzpicture}[x=.42cm,y=.42cm,every node/.style={font=\scriptsize}]
+        % 7x7 causal matrix; T=4 cached (0..3), 3 new queries (rows 4..6)
         \foreach \r in {0,...,6}{\foreach \c in {0,...,6}{
             \pgfmathtruncatemacro{\vis}{\c<=\r ? 1 : 0}
             \pgfmathtruncatemacro{\isnew}{\r>=4 ? 1 : 0}
             \ifnum\isnew=1
-              \ifnum\vis=1 \fill[accentdarkdraw,draw=accentdarkdraw] (\c,-\r) rectangle (\c+1,-\r-1);
-              \else \fill[white,draw=accentdarkdraw] (\c,-\r) rectangle (\c+1,-\r-1); \fi
+            \ifnum\vis=1 \fill[accentdarkdraw,draw=white,line width=.4pt] (\c,-\r) rectangle (\c+1,-\r-1);
+            \else \fill[white,draw=accentdarkdraw!60] (\c,-\r) rectangle (\c+1,-\r-1); \fi
             \else
-              \ifnum\vis=1 \fill[neutralbg,draw=neutrallight] (\c,-\r) rectangle (\c+1,-\r-1);
-              \else \draw[neutrallight] (\c,-\r) rectangle (\c+1,-\r-1); \fi
+            \ifnum\vis=1 \fill[themeblueborder!80,draw=white,line width=.4pt] (\c,-\r) rectangle (\c+1,-\r-1);
+            \else \fill[white,draw=panelborder] (\c,-\r) rectangle (\c+1,-\r-1); \fi
             \fi
         }}
-        \draw[decorate,decoration={brace,amplitude=3pt}] (0,.25)--(4,.25) node[midway,above=3pt]{cached $T$};
-        \draw[decorate,decoration={brace,amplitude=3pt}] (4,.25)--(7,.25) node[midway,above=3pt]{new};
-        \draw[decorate,decoration={brace,amplitude=3pt,mirror}] (-.25,-4)--(-.25,-7) node[midway,left=3pt]{queries};
-        \node[text=neutraldark] at (3.5,-7.6) {keys (columns)};
+        % Outline active query band
+        \draw[accentdarkdraw,thick] (0,-4) rectangle (7,-7);
+        \draw[decorate,decoration={brace,amplitude=3pt},themebluedraw] (0,.25)--(4,.25) node[midway,above=3pt,text=themeblue]{cached $T$};
+        \draw[decorate,decoration={brace,amplitude=3pt},accentdarkdraw] (4,.25)--(7,.25) node[midway,above=3pt,text=accentdark]{new};
+        \draw[decorate,decoration={brace,amplitude=3pt,mirror},accentdarkdraw] (-.25,-4)--(-.25,-7) node[midway,left=3pt,text=accentdark,align=right]{new\\queries};
+        \node[font=\tiny,text=inkmuted] at (.5,-7.5) {$0$};
+        \node[font=\tiny,text=inkmuted] at (3.5,-7.5) {$T{-}1$};
+        \node[font=\tiny,text=accentdark] at (4.5,-7.5) {$T$};
+        \node[font=\tiny,text=inkmuted] at (3.5,-8.35) {keys (columns)};
       \end{tikzpicture}
     \end{column}
   \end{columns}
+  \vspace{2pt}
   \begin{alertblock}{Common failure}
-    \small Correct keys and values at wrong positions give plausible but divergent text.
+    \small Correct keys and values at wrong positions---or with an unshifted causal mask---give plausible but divergent text.
   \end{alertblock}
 \end{frame}
 
 \begin{frame}{Full-prefix decoding is the reference oracle}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=.88cm,scale=.84,transform shape,every node/.style={font=\scriptsize,align=center},
+      ref/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=3.1cm,minimum height=.56cm},
+      cac/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=3.1cm,minimum height=.56cm},
+      chk/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=2.4cm,minimum height=.85cm},
+    arr/.style={-{Stealth[length=4pt]},thick,themeink}]
+    \node[ref] (r) at (0,1.15) {full-prefix forward $[x_1\ldots x_t]$};
+    \node[cac] (c) at (0,.15) {prefill + cached / 2-chunk step};
+    \node[draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=1.65cm,minimum height=.52cm] (lr) at (3.6,1.15) {$\text{logits}_{\text{ref}}$};
+    \node[draw=accentdarkdraw,fill=white,rounded corners=2pt,minimum width=1.65cm,minimum height=.52cm] (lc) at (3.6,.15) {$\text{logits}_{\text{cached}}$};
+    \node[chk] (cmp) at (6.85,.65) {\textbf{equivalence check}\\$\max|\Delta\text{logits}|\le\text{tol}$};
+    \draw[arr] (r)--(lr); \draw[arr] (c)--(lc);
+    \draw[arr] (lr.east) -| ([xshift=-6pt]cmp.west) -- (cmp.west);
+    \draw[arr] (lc.east) -| ([xshift=-6pt]cmp.west) -- (cmp.west);
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \raggedright\footnotesize
   For fixed weights, prompt, and token sequence:
   \begin{enumerate}
-      \setlength{\itemsep}{5pt}
-    \item run a full-prefix forward pass for each step
-    \item run cached prefill plus single-token decode
-    \item compare next-token logits at every step
-    \item feed a prompt in two chunks: a wrong mask offset passes every single-token step and fails here
-    \item repeat across batch sizes, prompt lengths, and up to the full context window
+      \setlength{\itemsep}{2pt}
+    \item run a full-prefix forward pass at each step;
+    \item run cached prefill plus single-token decode and compare next-token logits at every step;
+    \item feed a prompt in \textbf{two chunks}: a wrong mask offset passes single-token steps and fails here;
+    \item repeat across batch sizes, prompt lengths, and up to the full context window.
   \end{enumerate}
+  \vspace{2pt}
   \begin{block}{Then test generation}
-    \small Compare logits within dtype tolerance. Greedy tokens then match, except at near-ties within that tolerance; sampling also needs matching random state.
+    \footnotesize Compare logits within dtype tolerance. Greedy tokens then match, except at near-ties within that tolerance; sampling also needs matching random state.
   \end{block}
 \end{frame}
 
 \begin{frame}{Benchmark prefill and decode separately}
-  \small
-  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.17\linewidth}>{\raggedright\arraybackslash}p{.43\linewidth}>{\raggedright\arraybackslash}p{.30\linewidth}@{}}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.85,transform shape,every node/.style={font=\scriptsize,align=center}]
+    \node[draw=themebluedraw,fill=themebluebg,rounded corners=2pt,minimum width=1.45cm,minimum height=.5cm] (pr) at (0,0) {prompt};
+    \node[draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum width=2.3cm,minimum height=.5cm] (pf) at (2.15,0) {prefill ($P$ tok)};
+    \node[draw=leafreddraw,fill=leafredbg,rounded corners=2pt,minimum width=.55cm,minimum height=.5cm,font=\scriptsize\bfseries,text=signaldark] (y1) at (3.85,0) {$y_1$};
+    \node[draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=1.2cm,minimum height=.5cm] (d1) at (5.02,0) {decode};
+    \node[draw=leafreddraw,fill=leafredbg,rounded corners=2pt,minimum width=.55cm,minimum height=.5cm,font=\scriptsize\bfseries,text=signaldark] (y2) at (6.18,0) {$y_2$};
+    \node[draw=themebluedraw,fill=white,rounded corners=2pt,minimum width=1.2cm,minimum height=.5cm] (d2) at (7.35,0) {decode};
+    \node[draw=leafreddraw,fill=leafredbg,rounded corners=2pt,minimum width=.55cm,minimum height=.5cm,font=\scriptsize\bfseries,text=signaldark] (y3) at (8.51,0) {$y_3$};
+    \foreach \a/\b in {pr/pf,pf/y1,y1/d1,d1/y2,y2/d2,d2/y3}{\draw[-{Stealth[length=3.5pt]},thick,themeink] (\a)--(\b);}
+    \draw[decorate,decoration={brace,amplitude=3pt},accentdarkdraw] (1.0,.32)--(4.13,.32) node[midway,above=2pt,font=\scriptsize\bfseries,text=accentdark]{TTFT};
+    \draw[decorate,decoration={brace,amplitude=3pt},signaldark] (4.13,.32)--(6.46,.32) node[midway,above=2pt,font=\scriptsize\bfseries,text=signaldark]{ITL};
+    \draw[decorate,decoration={brace,amplitude=3pt},signaldark] (6.46,.32)--(8.79,.32) node[midway,above=2pt,font=\scriptsize\bfseries,text=signaldark]{ITL};
+  \end{tikzpicture}
+  \par\vspace{2pt}
+  \footnotesize
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.16\linewidth}>{\raggedright\arraybackslash}p{.44\linewidth}>{\raggedright\arraybackslash}p{.31\linewidth}@{}}
     \toprule
     Phase & Primary metrics & Sweep \\
     \midrule
     prefill & latency, prompt tokens/s, peak memory & prompt length, batch \\
-    decode & median interval per token, output tokens/s, cache bytes & cached length, batch \\
+    decode & median ITL, output tokens/s, cache bytes & cached length, batch \\
     end-to-end & TTFT, total latency & prompt/output distribution \\
     \bottomrule
   \end{tabular}
-  \par\vspace{9pt}
-  Model TTFT includes prefill and first-token selection. Decode latency can increase with cached length; measure the dependence for the workload.
-  \vfill
+  \par\vspace{2pt}
+  \raggedright\footnotesize
+  Model TTFT includes prefill and first-token selection. Decode latency can grow with cached length; measure the dependence for the workload.
+  \vspace{1pt}
   \begin{alertblock}{Verify, warm, synchronize}
-    Check cached and uncached logits within tolerance before timing. Kernel compilation, allocation, and asynchronous timing otherwise dominate or under-report short decode steps.
+    \footnotesize Check cached and uncached logits within tolerance before timing. Kernel compilation, allocation, and asynchronous timing otherwise dominate or under-report short decode steps.
   \end{alertblock}
 \end{frame}
-
-
-
-
 
 \checkpoint{cache debugging}
 {Single-token cached decode matches the full-prefix reference. When a prompt is fed in two chunks, logits diverge on the second token of the second chunk. What would you inspect first?}
 
 \begin{frame}{Cache debugging: one possible answer}
   \begin{itemize}
+      \setlength{\itemsep}{6pt}
     \item Compare logits at each new position to locate the first mismatch.
     \item Check positions continue from the cached length $T$.
     \item For a chunk of new queries, use causal mask rows starting at $T$: each query sees the cache and earlier positions in the chunk, not later ones.
@@ -434,7 +594,8 @@
 {Causality makes past keys and values exactly reusable: prefill once, then one token per step.}
 {Cache bytes grow with layers, requests, cached tokens, per-token elements, and precision; decode is commonly bandwidth-bound.}
 {MHA, GQA/MQA, and MLA store $2Hd_h$, $2H_{kv}d_h$, and $d_c+d_R$ elements per token; each is a trained architecture, not a retrofit.}
-{Full-prefix logit equivalence is the primary correctness test before benchmarking.}
+{Check cached logits against full-prefix decoding; next, manage growing caches across requests with paged attention.}
+
 \appendix
 \section{Optional depth}
 
@@ -442,17 +603,18 @@
   \footnotesize
   Head $i$, query at $t$, cached position $j$:
   {\small
-  \[
-    s^{(i)}_{t,j}=
-    \underbrace{\big\langle q^C_{t,i},\,W^{UK}_i c_j\big\rangle}_{\text{content}}
-    +\underbrace{\big\langle q^R_{t,i},\,k^R_j\big\rangle}_{\text{position}},
-    \quad
-    o_{t,i}=\sum_{j\le t}\operatorname{softmax}_j\!\Big(\tfrac{s^{(i)}_{t,j}}{\sqrt{d_h+d_R}}\Big)W^{UV}_i c_j
+    \[
+      s^{(i)}_{t,j}=
+      \underbrace{\big\langle q^C_{t,i},\,W^{UK}_i c_j\big\rangle}_{\text{content}}
+      +\underbrace{\big\langle q^R_{t,i},\,k^R_j\big\rangle}_{\text{position}},
+      \qquad
+      o_{t,i}=\sum_{j\le t}\operatorname{softmax}_j\!\Big(\tfrac{s^{(i)}_{t,j}}{\sqrt{d_h+d_R}}\Big)W^{UV}_i c_j
   \]}
+  \vspace{2pt}
   \begin{columns}[t]
     \begin{column}{0.47\linewidth}
       \begin{block}{Why position is separate}
-        \footnotesize RoPE on $W^{UK}_ic_j$ would put a rotation that depends on $j$ between the query and $W^{UK}_i$. Rotating only a small key $k^R_j$, shared by all heads, keeps the content path linear.
+        \footnotesize RoPE on $W^{UK}_ic_j$ would put a $j$-dependent rotation between the query and $W^{UK}_i$. Rotating only a small key $k^R_j$, shared by all heads, keeps the content path linear.
       \end{block}
     \end{column}
     \begin{column}{0.47\linewidth}

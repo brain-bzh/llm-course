@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" role="img" aria-labelledby="title desc">
+  <title id="title">Multi-head latent attention caches one shared latent and a positional key</title>
+  <desc id="desc">Layer input x_t projects down to a shared latent c_t of width d_c and a RoPE positional key k^R_t of width d_R. Only c_t and k^R_t are cached per token; per-head content keys and values are linear readouts of c_t and are not cached.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="arrow-head"/></marker>
+    <marker id="muted-arrow" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="muted-head"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;text-anchor:middle}
+      .inp{fill:#f7e1d9;stroke:#b8481f;stroke-width:2}
+      .proj{fill:#dce7f1;stroke:#17406b;stroke-width:2}
+      .cache{fill:#e2f4f4;stroke:#0e8c8c;stroke-width:2}
+      .cache-frame{fill:none;stroke:#0e8c8c;stroke-width:2.5;stroke-dasharray:7 5}
+      .ghost{fill:none;stroke:#91a3b0;stroke-width:2;stroke-dasharray:6 5}
+      .flow{fill:none;stroke:#173452;stroke-width:2.5;marker-end:url(#arrow)}
+      .muted-flow{fill:none;stroke:#91a3b0;stroke-width:2.2;marker-end:url(#muted-arrow)}
+      .arrow-head{fill:#173452}
+      .muted-head{fill:#91a3b0}
+      .label{fill:#173452;font-size:17px;font-weight:650}
+      .sub{fill:#536a7d;font-size:14px}
+      .teal{fill:#0a7274;font-size:15px;font-weight:700}
+      .accent{fill:#b8481f;font-size:17px;font-weight:650}
+      @media(prefers-color-scheme:dark){
+        .inp{fill:#5a3326;stroke:#f0a88c}.proj{fill:#24425f;stroke:#80b5d7}
+        .cache{fill:#173b40;stroke:#54d2d8}.cache-frame{stroke:#54d2d8}
+        .ghost{stroke:#7e93a4}.flow{stroke:#d5e2ec}.arrow-head{fill:#d5e2ec}
+        .muted-flow{stroke:#7e93a4}.muted-head{fill:#7e93a4}
+        .label{fill:#edf5fb}.sub{fill:#b7c9d7}.teal{fill:#54d2d8}.accent{fill:#f6b49a}
+      }
+    </style>
+  </defs>
+
+  <!-- Input -->
+  <rect class="inp" x="24" y="114" width="124" height="72" rx="8"/>
+  <text class="accent" x="86" y="146">layer input</text>
+  <text class="sub" x="86" y="169">xₜ</text>
+
+  <!-- Down projections -->
+  <rect class="proj" x="200" y="54" width="132" height="58" rx="8"/>
+  <text class="label" x="266" y="89">Wᴰᴷⱽ</text>
+
+  <rect class="proj" x="200" y="188" width="132" height="58" rx="8"/>
+  <text class="label" x="266" y="223">Wᴷᴿ, RoPE</text>
+
+  <!-- Cached region -->
+  <rect class="cache-frame" x="382" y="34" width="212" height="232" rx="12"/>
+  <rect class="cache" x="400" y="50" width="176" height="66" rx="8"/>
+  <text class="label" x="488" y="79">latent c<tspan dy="4" font-size="12">t</tspan></text>
+  <text class="sub" x="488" y="102">width d<tspan dy="3" font-size="11">c</tspan></text>
+
+  <rect class="cache" x="400" y="184" width="176" height="66" rx="8"/>
+  <text class="label" x="488" y="213">pos. key k<tspan dy="-5" font-size="12">R</tspan><tspan dy="9" dx="-7" font-size="12">t</tspan></text>
+  <text class="sub" x="488" y="236">width d<tspan dy="3" font-size="11">R</tspan></text>
+  <text class="teal" x="488" y="294">cached per token (d<tspan dy="3" font-size="11">c</tspan><tspan dy="-3"> + d</tspan><tspan dy="3" font-size="11">R</tspan><tspan dy="-3">)</tspan></text>
+
+  <!-- Uncached per-head readouts -->
+  <rect class="proj" x="646" y="26" width="94" height="56" rx="8"/>
+  <text class="label" x="693" y="60">W<tspan dy="-5" font-size="11">UK</tspan><tspan dy="9" dx="-12" font-size="11">i</tspan></text>
+
+  <rect class="proj" x="646" y="116" width="94" height="56" rx="8"/>
+  <text class="label" x="693" y="150">W<tspan dy="-5" font-size="11">UV</tspan><tspan dy="9" dx="-12" font-size="11">i</tspan></text>
+
+  <rect class="ghost" x="782" y="26" width="154" height="56" rx="8"/>
+  <text class="sub" x="859" y="60">content key k<tspan dy="-4" font-size="10">C</tspan><tspan dy="7" dx="-7" font-size="10">t,i</tspan></text>
+
+  <rect class="ghost" x="782" y="116" width="154" height="56" rx="8"/>
+  <text class="sub" x="859" y="150">value v<tspan dy="3" font-size="10">t,i</tspan></text>
+
+  <text class="sub" x="790" y="214">per head i, width d<tspan dy="3" font-size="11">h</tspan></text>
+  <text class="sub" x="790" y="236">not cached</text>
+
+  <!-- Arrows -->
+  <path class="flow" d="M148 136 L195 92"/>
+  <path class="flow" d="M148 164 L195 208"/>
+  <path class="flow" d="M332 83 L395 83"/>
+  <path class="flow" d="M332 217 L395 217"/>
+  <path class="muted-flow" d="M576 74 L641 56"/>
+  <path class="muted-flow" d="M576 92 L641 138"/>
+  <path class="muted-flow" d="M740 54 L777 54"/>
+  <path class="muted-flow" d="M740 144 L777 144"/>
+</svg>

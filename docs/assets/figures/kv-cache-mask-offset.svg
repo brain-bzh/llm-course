@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 380" role="img" aria-labelledby="title desc">
+  <title id="title">Causal mask slice when continuing from T cached tokens</title>
+  <desc id="desc">A 7 by 7 causal attention matrix where the first 4 positions are already cached and 3 new queries arrive. The new queries use rows T through T+2 across all T+3 key columns, attending to all cached positions plus earlier new positions.</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
+      .cached-on{fill:#c7d9e8;stroke:#ffffff;stroke-width:2}
+      .cached-off{fill:#ffffff;stroke:#d9e3ea;stroke-width:1.5}
+      .new-on{fill:#0e8c8c;stroke:#ffffff;stroke-width:2}
+      .new-off{fill:#ffffff;stroke:#8ec9c9;stroke-width:1.5}
+      .band{fill:none;stroke:#0a7274;stroke-width:3}
+      .brace{fill:none;stroke:#17406b;stroke-width:2}
+      .brace-teal{fill:none;stroke:#0e8c8c;stroke-width:2}
+      .label{fill:#173452;font-size:17px;font-weight:700;text-anchor:middle}
+      .teal{fill:#0a7274;font-size:17px;font-weight:700;text-anchor:middle}
+      .sub{fill:#536a7d;font-size:15px;text-anchor:middle}
+      .legend{fill:#173452;font-size:15px;text-anchor:start}
+      @media(prefers-color-scheme:dark){
+        .cached-on{fill:#335473;stroke:#14212e}.cached-off{fill:#182534;stroke:#2c4052}
+        .new-on{fill:#26a6a6;stroke:#14212e}.new-off{fill:#182534;stroke:#3c7e80}
+        .band{stroke:#54d2d8}.brace{stroke:#80b5d7}.brace-teal{stroke:#54d2d8}
+        .label{fill:#edf5fb}.teal{fill:#54d2d8}.sub{fill:#b7c9d7}.legend{fill:#edf5fb}
+      }
+    </style>
+  </defs>
+
+  <!-- Column headers -->
+  <text class="label" x="234" y="34">cached T</text>
+  <path class="brace" d="M162 50 V44 H306 V50"/>
+  <text class="teal" x="360" y="34">new</text>
+  <path class="brace-teal" d="M312 50 V44 H408 V50"/>
+
+  <!-- 7x7 grid: origin (160, 58), cell 36x36 -->
+  <!-- Row 0 (cached) -->
+  <rect class="cached-on"  x="160" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="196" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="232" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="268" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="304" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="340" y="58" width="36" height="36"/>
+  <rect class="cached-off" x="376" y="58" width="36" height="36"/>
+
+  <!-- Row 1 (cached) -->
+  <rect class="cached-on"  x="160" y="94" width="36" height="36"/>
+  <rect class="cached-on"  x="196" y="94" width="36" height="36"/>
+  <rect class="cached-off" x="232" y="94" width="36" height="36"/>
+  <rect class="cached-off" x="268" y="94" width="36" height="36"/>
+  <rect class="cached-off" x="304" y="94" width="36" height="36"/>
+  <rect class="cached-off" x="340" y="94" width="36" height="36"/>
+  <rect class="cached-off" x="376" y="94" width="36" height="36"/>
+
+  <!-- Row 2 (cached) -->
+  <rect class="cached-on"  x="160" y="130" width="36" height="36"/>
+  <rect class="cached-on"  x="196" y="130" width="36" height="36"/>
+  <rect class="cached-on"  x="232" y="130" width="36" height="36"/>
+  <rect class="cached-off" x="268" y="130" width="36" height="36"/>
+  <rect class="cached-off" x="304" y="130" width="36" height="36"/>
+  <rect class="cached-off" x="340" y="130" width="36" height="36"/>
+  <rect class="cached-off" x="376" y="130" width="36" height="36"/>
+
+  <!-- Row 3 (cached) -->
+  <rect class="cached-on"  x="160" y="166" width="36" height="36"/>
+  <rect class="cached-on"  x="196" y="166" width="36" height="36"/>
+  <rect class="cached-on"  x="232" y="166" width="36" height="36"/>
+  <rect class="cached-on"  x="268" y="166" width="36" height="36"/>
+  <rect class="cached-off" x="304" y="166" width="36" height="36"/>
+  <rect class="cached-off" x="340" y="166" width="36" height="36"/>
+  <rect class="cached-off" x="376" y="166" width="36" height="36"/>
+
+  <!-- Row 4 (new query T) -->
+  <rect class="new-on"  x="160" y="202" width="36" height="36"/>
+  <rect class="new-on"  x="196" y="202" width="36" height="36"/>
+  <rect class="new-on"  x="232" y="202" width="36" height="36"/>
+  <rect class="new-on"  x="268" y="202" width="36" height="36"/>
+  <rect class="new-on"  x="304" y="202" width="36" height="36"/>
+  <rect class="new-off" x="340" y="202" width="36" height="36"/>
+  <rect class="new-off" x="376" y="202" width="36" height="36"/>
+
+  <!-- Row 5 (new query T+1) -->
+  <rect class="new-on"  x="160" y="238" width="36" height="36"/>
+  <rect class="new-on"  x="196" y="238" width="36" height="36"/>
+  <rect class="new-on"  x="232" y="238" width="36" height="36"/>
+  <rect class="new-on"  x="268" y="238" width="36" height="36"/>
+  <rect class="new-on"  x="304" y="238" width="36" height="36"/>
+  <rect class="new-on"  x="340" y="238" width="36" height="36"/>
+  <rect class="new-off" x="376" y="238" width="36" height="36"/>
+
+  <!-- Row 6 (new query T+2) -->
+  <rect class="new-on"  x="160" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="196" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="232" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="268" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="304" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="340" y="274" width="36" height="36"/>
+  <rect class="new-on"  x="376" y="274" width="36" height="36"/>
+
+  <!-- Outline active band -->
+  <rect class="band" x="160" y="202" width="252" height="108"/>
+
+  <!-- Left label for new queries -->
+  <path class="brace-teal" d="M150 204 H144 V308 H150"/>
+  <text class="teal" x="86" y="251">new</text>
+  <text class="teal" x="86" y="272">queries</text>
+
+  <!-- Column indices -->
+  <text class="sub" x="178" y="332">0</text>
+  <text class="sub" x="286" y="332">T−1</text>
+  <text class="teal" x="322" y="332">T</text>
+  <text class="sub" x="286" y="362">keys (columns)</text>
+
+  <!-- Compact legend on right -->
+  <rect class="cached-on" x="454" y="124" width="24" height="24" rx="3"/>
+  <text class="legend" x="488" y="142">already computed</text>
+  <rect class="new-on" x="454" y="164" width="24" height="24" rx="3"/>
+  <text class="legend" x="488" y="182">active attention</text>
+  <rect class="new-off" x="454" y="204" width="24" height="24" rx="3"/>
+  <text class="legend" x="488" y="222">masked (future)</text>
+</svg>
