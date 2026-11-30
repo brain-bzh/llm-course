@@ -102,18 +102,31 @@ the exposed cost. See the [Megatron Core context-parallel guide](https://docs.nv
 
 In Mixture of Experts (MoE) models, dense MLP layers are replaced with $E$
 sparsely activated experts. Each token is dynamically routed by a gating network
-to its top-$k$ experts ($k \ll E$).
+to its top-$k$ experts ($k \ll E$), and only the selected experts' outputs are
+combined using routing weights:
 
-**Expert Parallelism (EP)** shards the $E$ expert networks across $N_{ep}$ devices:
-each rank hosts $E / N_{ep}$ experts. The router scores experts, dispatches each
-token to the selected experts, and combines their outputs. Top-$k$ controls
-active expert work, not total stored parameters. Uneven routing can overload one
-rank; capacity limits or balancing policies change both runtime and model behavior.
-Shared attention weights are not divided by EP merely because experts are.
+$$y(x) = \sum_{e \in \operatorname{top-}k(x)} p_e(x)\,\operatorname{MLP}_e(x).$$
+
+Total parameters scale with $E$, while active compute per token scales only with
+top-$k$.
 
 <figure markdown="span">
-  ![Tokens a and d route to expert 0 on GPU 0; tokens b and c route to expert 1 on GPU 1. Purple arrows identify the remote routes.](../assets/figures/ep-token-routing.svg){ loading=lazy }
-  <figcaption>Top-1 example: the router sends each token to one expert MLP.</figcaption>
+  ![Left: a large dense MLP processes every token. Right: a Mixture of Experts router activates only top-k experts out of E and combines them with routing weights.](../assets/figures/moe-dense-vs-routed.svg){ loading=lazy }
+  <figcaption>MoE architecture: a top-k router activates a sparse subset of expert MLPs per token.</figcaption>
+</figure>
+
+**Expert Parallelism (EP)** shards the $E$ expert networks across $N_{ep}$ devices:
+each rank hosts $E / N_{ep}$ experts. Compared with naively replicating all
+experts on every GPU, splitting experts across GPUs halves expert memory per
+device (for $N_{ep}=2$) and concentrates routed tokens into larger, higher-utilization
+expert GEMMs—at the cost of All-to-All dispatch and return communication.
+Uneven routing can overload one rank; capacity limits or balancing policies
+change both runtime and model behavior. Shared attention weights are not divided
+by EP merely because experts are.
+
+<figure markdown="span">
+  ![Left: two GPUs replicate both E0 and E1 with local top-1 routing and batch size 1 per expert. Right: GPU 0 owns E0 and GPU 1 owns E1, exchanging remote tokens via All-to-All so each expert processes a balanced batch of 2 tokens.](../assets/figures/ep-replicated-vs-split.svg){ loading=lazy }
+  <figcaption>Replicated experts vs. Expert Parallelism on two GPUs under balanced top-1 routing.</figcaption>
 </figure>
 
 This illustrates the forward dispatch. After expert computation, outputs return
@@ -165,7 +178,16 @@ memory, compute, and potentially model behavior. See the
 ## Pipeline parallelism (PP)
 
 Pipeline parallelism partitions the model *by depth*: layers $1 \dots L$ are
-divided across $N_{pp}$ sequential stages.
+divided across $N_{pp}$ sequential stages. Running a single full batch ($M=1$)
+through the pipeline leaves stages idle for half the time on two stages;
+splitting the batch into $M$ micro-batches shrinks the proportion of idle bubble
+slots, and interleaving forward and backward passes (1F1B) releases activations
+earlier.
+
+<figure markdown="span">
+  ![Two pipeline stages comparing Naive (M=1, 50% idle), AFAB (M=3, 25% idle, shorter makespan), and 1F1B (M=3, 25% idle, earlier B0) on a shared time axis.](../assets/figures/pp-schedules-comparison.svg){ loading=lazy }
+  <figcaption>Comparing Naive, AFAB, and 1F1B schedules on two stages for the same total batch size.</figcaption>
+</figure>
 
 ### All-forward-all-backward (AFAB / GPipe)
 
@@ -219,17 +241,18 @@ To explore how these pipeline schedules behave under different numbers of stages
 
 ## Composition: layouts and network speed
 
-A rank layout is a tensor of device coordinates. For example, with $N_{dp}=2$,
-$N_{tp}=2$, and $N_{cp}=N_{pp}=1$, arrange four GPUs as follows:
+A rank layout is a tensor of device coordinates $(dp, tp, cp, pp)$, where a
+process group holds all ranks that vary along a single axis. For example, with
+$W=8$ GPUs across two 4-GPU nodes ($N_{dp}=4$, $N_{tp}=2$, $N_{cp}=N_{pp}=1$),
+adjacent GPUs inside each node form TP pairs while corresponding ranks across
+pairs form DP groups—and FSDP or EP subdivide $N_{dp}$ without adding devices:
 
-| | TP 0 | TP 1 |
-| --- | --- | --- |
-| DP 0, node 0 | GPU 0 | GPU 1 |
-| DP 1, node 1 | GPU 2 | GPU 3 |
+<figure markdown="span">
+  ![Two 4-GPU nodes with TP pairs inside each node and a DP group {0, 2, 4, 6} spanning nodes. FSDP and EP subdivide N_dp without multiplying the device count.](../assets/figures/parallelism-mesh-subgroups.svg){ loading=lazy }
+  <figcaption>An 8-GPU device mesh (N_dp=4, N_tp=2) showing how TP stays intra-node while FSDP and EP reuse N_dp.</figcaption>
+</figure>
 
-Each row is a TP group; each column is a DP group. In this placement, frequent
-TP collectives stay within a node and DP synchronization crosses nodes. The
-same logical tensor can be mapped differently to physical GPUs, changing which
+The same logical tensor can be mapped differently to physical GPUs, changing which
 links carry each collective. GPU links inside a node typically have different
 bandwidth and latency from the inter-node fabric; actual topology and achieved
 transfer rates matter.
@@ -237,7 +260,13 @@ transfer rates matter.
 ### Map communication to the network
 
 There is no universally optimal nesting of PP, DP, FSDP, EP, TP, and CP.
-Place groups according to the exposed communication on their critical path.
+Place the chattiest, most latency-sensitive groups on the fastest fabric
+according to the exposed communication on their critical path:
+
+<figure markdown="span">
+  ![Hardware interconnect hierarchy mapping TP and CP to intra-node NVLink, EP to fast scale-up domains, and PP, DP, and FSDP to inter-node InfiniBand or RoCE.](../assets/figures/parallelism-interconnect-hierarchy.svg){ loading=lazy }
+  <figcaption>Mapping parallelism dimensions from fastest intra-node interconnects to inter-node fabrics.</figcaption>
+</figure>
 
 | Group | Main transfer | Placement question |
 | --- | --- | --- |
@@ -317,7 +346,15 @@ Add activation residency, gathered weights, collective buffers, allocator reserv
 and the largest-stage imbalance before testing whether a run fits. The calculator
 reports **average persistent state per rank**, not peak VRAM or a fit guarantee.
 
-## Strategy case studies
+## Strategy playbook and case studies
+
+Follow the cheapest parallel axis that removes the binding constraint, then
+measure exposed communication and step time:
+
+<figure markdown="span">
+  ![Four-step parallelism decision flowchart: 1. Fits on 1 GPU -> DDP; 2. State OOM -> FSDP or EP; 3. Activations or wide layers OOM -> CP or intra-node TP; 4. Exceeds 1 node -> TP inside node plus PP across nodes plus DP/FSDP.](../assets/figures/parallelism-decision-playbook.svg){ loading=lazy }
+  <figcaption>Step-by-step decision playbook for choosing a multidimensional parallelism layout.</figcaption>
+</figure>
 
 ### Case A — model fits, short context, 64 devices
 

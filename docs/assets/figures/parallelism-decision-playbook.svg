@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">Step-by-step parallelism decision playbook</title>
+  <desc id="desc">Four-step decision flowchart: 1. Model fits on 1 GPU -> DDP. 2. Weights or optimizer state OOM -> FSDP or EP. 3. Activations or wide layers OOM -> CP for long context or TP inside 1 node for wide layers. 4. Model exceeds 1 node -> TP inside node plus PP across nodes plus DP/FSDP on remaining nodes.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-ink"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;text-anchor:middle}
+      .q{fill:#dce7f1;stroke:#17406b;stroke-width:2}
+      .act{fill:#e2f4f4;stroke:#0e8c8c;stroke-width:2}
+      .warn{fill:#f7e1d9;stroke:#b8481f;stroke-width:2}
+      .flow{fill:none;stroke:#173452;stroke-width:2.4;marker-end:url(#arr)}
+      .h-ink{fill:#173452}
+      .qt{fill:#173452;font-size:15px;font-weight:750}
+      .at{fill:#173452;font-size:14.5px;font-weight:750}
+      .sub{fill:#536a7d;font-size:13px}
+      .yes{fill:#0a7274;font-size:12.5px;font-weight:750}
+      .no{fill:#b8481f;font-size:12px;font-weight:750;text-anchor:end}
+      @media(prefers-color-scheme:dark){
+        .q{fill:#24425f;stroke:#80b5d7}.act{fill:#173b40;stroke:#54d2d8}.warn{fill:#5a3326;stroke:#f0a88c}
+        .flow{stroke:#edf5fb}.h-ink{fill:#edf5fb}
+        .qt,.at{fill:#edf5fb}.sub{fill:#b7c9d7}.yes{fill:#54d2d8}.no{fill:#f6b49a}
+      }
+    </style>
+  </defs>
+
+  <!-- Step 1 -->
+  <rect class="q" x="34" y="20" width="356" height="58" rx="8"/>
+  <text class="qt" x="212" y="55">1. Does the model fit on 1 GPU?</text>
+  <path class="flow" d="M390 49 H496"/>
+  <text class="yes" x="443" y="40">Yes</text>
+  <rect class="act" x="504" y="20" width="422" height="58" rx="8"/>
+  <text class="at" x="715" y="45">Use DDP</text>
+  <text class="sub" x="715" y="66">replicate across GPUs to scale global batch</text>
+
+  <!-- Step 2 -->
+  <path class="flow" d="M212 78 V108"/>
+  <text class="no" x="200" y="98">No</text>
+  <rect class="q" x="34" y="114" width="356" height="58" rx="8"/>
+  <text class="qt" x="212" y="149">2. Weights / optimizer state OOM?</text>
+  <path class="flow" d="M390 143 H496"/>
+  <text class="yes" x="443" y="134">Yes</text>
+  <rect class="act" x="504" y="114" width="422" height="58" rx="8"/>
+  <text class="at" x="715" y="139">Add FSDP (or EP for MoE)</text>
+  <text class="sub" x="715" y="160">shard persistent state inside the DP group</text>
+
+  <!-- Step 3 -->
+  <path class="flow" d="M212 172 V202"/>
+  <text class="no" x="200" y="192">Still OOM</text>
+  <rect class="q" x="34" y="208" width="356" height="58" rx="8"/>
+  <text class="qt" x="212" y="243">3. Activations or wide layers OOM?</text>
+  <path class="flow" d="M390 237 H496"/>
+  <text class="yes" x="443" y="228">Yes</text>
+  <rect class="act" x="504" y="208" width="422" height="58" rx="8"/>
+  <text class="at" x="715" y="232">Long context: + CP (+ checkpointing)</text>
+  <text class="sub" x="715" y="253">Wide layers: + TP (stay inside 1 node)</text>
+
+  <!-- Step 4 -->
+  <path class="flow" d="M212 266 V296"/>
+  <text class="no" x="200" y="286">Exceeds node</text>
+  <rect class="q" x="34" y="302" width="356" height="48" rx="8"/>
+  <text class="qt" x="212" y="332">4. Model exceeds 1 node?</text>
+  <path class="flow" d="M390 326 H496"/>
+  <text class="yes" x="443" y="317" style="fill:#b8481f">Yes</text>
+  <rect class="warn" x="504" y="298" width="422" height="54" rx="8"/>
+  <text class="at" x="715" y="321">TP inside node + PP across nodes</text>
+  <text class="sub" x="715" y="341">fill remaining nodes with DP / FSDP</text>
+</svg>

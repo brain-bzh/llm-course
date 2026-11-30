@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" role="img" aria-labelledby="title desc">
+  <title id="title">From one dense MLP to routed experts</title>
+  <desc id="desc">Left: a large dense MLP processes every token. Right: a Mixture of Experts replaces the large MLP with a top-k router and E smaller experts, activating only k=2 of E=4 experts and combining them with routing weights.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-ink"/></marker>
+    <marker id="arr-b" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-blue"/></marker>
+    <marker id="arr-v" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-violet"/></marker>
+    <marker id="arr-m" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="5" markerHeight="4" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-muted"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;text-anchor:middle}
+      .div{stroke:#d9e3ea;stroke-width:2}
+      .tok{fill:#f7e1d9;stroke:#b8481f;stroke-width:2}
+      .blue{fill:#dce7f1;stroke:#17406b;stroke-width:2}
+      .teal{fill:#e2f4f4;stroke:#0e8c8c;stroke-width:2}
+      .violet{fill:#f3effa;stroke:#704cb2;stroke-width:2}
+      .off{fill:#f2f6f9;stroke:#91a3b0;stroke-width:1.6;stroke-dasharray:6 4}
+      .out{fill:#ffffff;stroke:#17406b;stroke-width:2}
+      .sum{fill:#ffffff;stroke:#173452;stroke-width:2}
+      .f-ink{fill:none;stroke:#173452;stroke-width:2.2;marker-end:url(#arr)}
+      .f-blue{fill:none;stroke:#17406b;stroke-width:2.4;marker-end:url(#arr-b)}
+      .f-violet{fill:none;stroke:#704cb2;stroke-width:2.4;marker-end:url(#arr-v)}
+      .f-off{fill:none;stroke:#91a3b0;stroke-width:1.5;stroke-dasharray:5 4;marker-end:url(#arr-m)}
+      .h-ink{fill:#173452}.h-blue{fill:#17406b}.h-violet{fill:#704cb2}.h-muted{fill:#91a3b0}
+      .head{fill:#173452;font-size:19px;font-weight:750}
+      .head-t{fill:#0a7274;font-size:19px;font-weight:750}
+      .sub{fill:#536a7d;font-size:13px}
+      .lbl{fill:#173452;font-size:15px;font-weight:700}
+      .lbl-b{fill:#17406b;font-size:15px;font-weight:700}
+      .lbl-v{fill:#704cb2;font-size:15px;font-weight:700}
+      .lbl-t{fill:#0a7274;font-size:15px;font-weight:700}
+      .lbl-c{fill:#b8481f;font-size:16px;font-weight:700}
+      .lbl-m{fill:#6c8090;font-size:14px}
+      .w-b{fill:#17406b;font-size:13px;font-weight:700}
+      .w-v{fill:#704cb2;font-size:13px;font-weight:700}
+      @media(prefers-color-scheme:dark){
+        .div{stroke:#2c4052}.tok{fill:#5a3326;stroke:#f0a88c}.blue{fill:#24425f;stroke:#80b5d7}
+        .teal{fill:#173b40;stroke:#54d2d8}.violet{fill:#3b2b59;stroke:#c4a6ef}
+        .off{fill:#1a2a38;stroke:#687f91}.out{fill:#182534;stroke:#80b5d7}.sum{fill:#182534;stroke:#edf5fb}
+        .f-ink{stroke:#edf5fb}.h-ink{fill:#edf5fb}.f-blue{stroke:#80b5d7}.h-blue{fill:#80b5d7}
+        .f-violet{stroke:#c4a6ef}.h-violet{fill:#c4a6ef}.f-off{stroke:#687f91}.h-muted{fill:#687f91}
+        .head,.lbl{fill:#edf5fb}.head-t,.lbl-t{fill:#54d2d8}.sub,.lbl-m{fill:#9fb2c4}
+        .lbl-b,.w-b{fill:#80b5d7}.lbl-v,.w-v{fill:#c4a6ef}.lbl-c{fill:#f6b49a}
+      }
+    </style>
+  </defs>
+
+  <line class="div" x1="336" y1="22" x2="336" y2="278"/>
+
+  <!-- Left: Dense MLP -->
+  <text class="head" x="168" y="36">Dense MLP</text>
+  <text class="sub" x="168" y="57">all parameters active per token</text>
+  <rect class="tok" x="26" y="142" width="54" height="44" rx="7"/>
+  <text class="lbl-c" x="53" y="170">x</text>
+  <rect class="blue" x="114" y="76" width="108" height="176" rx="8"/>
+  <text class="lbl-b" x="168" y="156">Dense</text>
+  <text class="lbl-b" x="168" y="176">MLP</text>
+  <text class="sub" x="168" y="196">(large)</text>
+  <rect class="out" x="256" y="142" width="60" height="44" rx="7"/>
+  <text class="lbl" x="286" y="170">y(x)</text>
+  <path class="f-ink" d="M80 164 H109"/>
+  <path class="f-ink" d="M222 164 H251"/>
+
+  <!-- Right: Mixture of Experts -->
+  <text class="head-t" x="648" y="36">Mixture of Experts (MoE)</text>
+  <text class="sub" x="648" y="57">router activates top-k of E experts (k = 2, E = 4)</text>
+
+  <rect class="tok" x="372" y="142" width="54" height="44" rx="7"/>
+  <text class="lbl-c" x="399" y="170">x</text>
+
+  <rect class="teal" x="458" y="134" width="104" height="60" rx="8"/>
+  <text class="lbl-t" x="510" y="160">router</text>
+  <text class="sub" x="510" y="180">top-k</text>
+
+  <rect class="blue" x="626" y="76" width="98" height="38" rx="6"/>
+  <text class="lbl-b" x="675" y="101">MLP₀</text>
+  <rect class="off" x="626" y="122" width="98" height="38" rx="6"/>
+  <text class="lbl-m" x="675" y="147">MLP₁</text>
+  <rect class="violet" x="626" y="168" width="98" height="38" rx="6"/>
+  <text class="lbl-v" x="675" y="193">MLP₂</text>
+  <rect class="off" x="626" y="214" width="98" height="38" rx="6"/>
+  <text class="lbl-m" x="675" y="239">MLP₃</text>
+  <text class="sub" x="675" y="276">dashed experts skipped</text>
+
+  <circle class="sum" cx="814" cy="141" r="22"/>
+  <text class="head" x="814" y="148">Σ</text>
+  <rect class="out" x="872" y="119" width="64" height="44" rx="7"/>
+  <text class="lbl" x="904" y="147">y(x)</text>
+
+  <!-- Routing arrows -->
+  <path class="f-ink" d="M426 164 H453"/>
+  <path class="f-blue" d="M562 156 L621 97"/>
+  <path class="f-off" d="M562 161 L621 141"/>
+  <path class="f-violet" d="M562 167 L621 186"/>
+  <path class="f-off" d="M562 172 L621 231"/>
+
+  <!-- Symmetric combine arrows -->
+  <path class="f-blue" d="M724 95 H814 V114"/>
+  <text class="w-b" x="768" y="86">p₀(x)</text>
+  <path class="f-violet" d="M724 187 H814 V168"/>
+  <text class="w-v" x="768" y="207">p₂(x)</text>
+  <path class="f-ink" d="M836 141 H867"/>
+</svg>

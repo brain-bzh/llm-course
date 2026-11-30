@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-labelledby="title desc">
+  <title id="title">Two stages: compare Naive, AFAB, and 1F1B pipeline schedules</title>
+  <desc id="desc">Comparison of Naive (M=1, 50% idle), AFAB (M=3, 25% idle, shorter makespan), and 1F1B (M=3, 25% idle, earlier backward B0) on a shared time axis for two pipeline stages.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="h-ink"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}
+      .div{stroke:#d9e3ea;stroke-width:2}
+      .fw{fill:#dce7f1;stroke:#17406b;stroke-width:1.6}
+      .bw{fill:#f7e1d9;stroke:#b8481f;stroke-width:1.6}
+      .idle{fill:none;stroke:#91a3b0;stroke-width:1.5;stroke-dasharray:5 4}
+      .axis{fill:none;stroke:#173452;stroke-width:2.5;marker-end:url(#arr)}
+      .h-ink{fill:#173452}
+      .sec{fill:#173452;font-size:15px;font-weight:750;text-anchor:end}
+      .stg{fill:#536a7d;font-size:12px;text-anchor:end}
+      .cell{fill:#17406b;font-size:13px;font-weight:700;text-anchor:middle}
+      .cell-b{fill:#b8481f;font-size:13px;font-weight:700;text-anchor:middle}
+      .note-w{fill:#b8481f;font-size:13px;font-weight:750;text-anchor:start}
+      .note-t{fill:#0a7274;font-size:13px;font-weight:750;text-anchor:start}
+      .leg{fill:#536a7d;font-size:12.5px;text-anchor:end}
+      @media(prefers-color-scheme:dark){
+        .div{stroke:#2c4052}.fw{fill:#24425f;stroke:#80b5d7}.bw{fill:#5a3326;stroke:#f0a88c}
+        .idle{stroke:#687f91}.axis{stroke:#edf5fb}.h-ink{fill:#edf5fb}
+        .sec{fill:#edf5fb}.stg,.leg{fill:#9fb2c4}.cell{fill:#80b5d7}.cell-b{fill:#f6b49a}
+        .note-w{fill:#f6b49a}.note-t{fill:#54d2d8}
+      }
+    </style>
+  </defs>
+
+  <!-- NAIVE (M=1): 4 slots of 156px each (3x50 + 6 gap) -->
+  <text class="sec" x="128" y="34">Naive (M = 1)</text>
+  <text class="stg" x="128" y="61">stage 0</text>
+  <text class="stg" x="128" y="95">stage 1</text>
+  <rect class="fw" x="144" y="42" width="154" height="28" rx="4"/><text class="cell" x="221" y="61">F (full batch)</text>
+  <rect class="idle" x="304" y="42" width="154" height="28" rx="4"/>
+  <rect class="idle" x="464" y="42" width="154" height="28" rx="4"/>
+  <rect class="bw" x="624" y="42" width="154" height="28" rx="4"/><text class="cell-b" x="701" y="61">B (full batch)</text>
+  <rect class="idle" x="144" y="76" width="154" height="28" rx="4"/>
+  <rect class="fw" x="304" y="76" width="154" height="28" rx="4"/><text class="cell" x="381" y="95">F (full batch)</text>
+  <rect class="bw" x="464" y="76" width="154" height="28" rx="4"/><text class="cell-b" x="541" y="95">B (full batch)</text>
+  <rect class="idle" x="624" y="76" width="154" height="28" rx="4"/>
+  <text class="note-w" x="796" y="78">50% idle</text>
+
+  <line class="div" x1="20" y1="120" x2="940" y2="120"/>
+
+  <!-- AFAB (M=3): 8 slots of 48px + 5.33px pitch -->
+  <text class="sec" x="128" y="144">AFAB (M = 3)</text>
+  <text class="stg" x="128" y="171">stage 0</text>
+  <text class="stg" x="128" y="205">stage 1</text>
+  <rect class="fw" x="144" y="152" width="48" height="28" rx="4"/><text class="cell" x="168" y="171">F₀</text>
+  <rect class="fw" x="197" y="152" width="48" height="28" rx="4"/><text class="cell" x="221" y="171">F₁</text>
+  <rect class="fw" x="250" y="152" width="48" height="28" rx="4"/><text class="cell" x="274" y="171">F₂</text>
+  <rect class="idle" x="304" y="152" width="48" height="28" rx="4"/>
+  <rect class="idle" x="357" y="152" width="48" height="28" rx="4"/>
+  <rect class="bw" x="410" y="152" width="48" height="28" rx="4"/><text class="cell-b" x="434" y="171">B₀</text>
+  <rect class="bw" x="464" y="152" width="48" height="28" rx="4"/><text class="cell-b" x="488" y="171">B₁</text>
+  <rect class="bw" x="517" y="152" width="48" height="28" rx="4"/><text class="cell-b" x="541" y="171">B₂</text>
+  <rect class="idle" x="144" y="186" width="48" height="28" rx="4"/>
+  <rect class="fw" x="197" y="186" width="48" height="28" rx="4"/><text class="cell" x="221" y="205">F₀</text>
+  <rect class="fw" x="250" y="186" width="48" height="28" rx="4"/><text class="cell" x="274" y="205">F₁</text>
+  <rect class="fw" x="304" y="186" width="48" height="28" rx="4"/><text class="cell" x="328" y="205">F₂</text>
+  <rect class="bw" x="357" y="186" width="48" height="28" rx="4"/><text class="cell-b" x="381" y="205">B₀</text>
+  <rect class="bw" x="410" y="186" width="48" height="28" rx="4"/><text class="cell-b" x="434" y="205">B₁</text>
+  <rect class="bw" x="464" y="186" width="48" height="28" rx="4"/><text class="cell-b" x="488" y="205">B₂</text>
+  <rect class="idle" x="517" y="186" width="48" height="28" rx="4"/>
+  <text class="note-t" x="588" y="188">25% idle (shorter makespan)</text>
+
+  <line class="div" x1="20" y1="230" x2="940" y2="230"/>
+
+  <!-- 1F1B (M=3) -->
+  <text class="sec" x="128" y="254">1F1B (M = 3)</text>
+  <text class="stg" x="128" y="281">stage 0</text>
+  <text class="stg" x="128" y="315">stage 1</text>
+  <rect class="fw" x="144" y="262" width="48" height="28" rx="4"/><text class="cell" x="168" y="281">F₀</text>
+  <rect class="fw" x="197" y="262" width="48" height="28" rx="4"/><text class="cell" x="221" y="281">F₁</text>
+  <rect class="idle" x="250" y="262" width="48" height="28" rx="4"/>
+  <rect class="bw" x="304" y="262" width="48" height="28" rx="4"/><text class="cell-b" x="328" y="281">B₀</text>
+  <rect class="fw" x="357" y="262" width="48" height="28" rx="4"/><text class="cell" x="381" y="281">F₂</text>
+  <rect class="bw" x="410" y="262" width="48" height="28" rx="4"/><text class="cell-b" x="434" y="281">B₁</text>
+  <rect class="idle" x="464" y="262" width="48" height="28" rx="4"/>
+  <rect class="bw" x="517" y="262" width="48" height="28" rx="4"/><text class="cell-b" x="541" y="281">B₂</text>
+  <rect class="idle" x="144" y="296" width="48" height="28" rx="4"/>
+  <rect class="fw" x="197" y="296" width="48" height="28" rx="4"/><text class="cell" x="221" y="315">F₀</text>
+  <rect class="bw" x="250" y="296" width="48" height="28" rx="4"/><text class="cell-b" x="274" y="315">B₀</text>
+  <rect class="fw" x="304" y="296" width="48" height="28" rx="4"/><text class="cell" x="328" y="315">F₁</text>
+  <rect class="bw" x="357" y="296" width="48" height="28" rx="4"/><text class="cell-b" x="381" y="315">B₁</text>
+  <rect class="fw" x="410" y="296" width="48" height="28" rx="4"/><text class="cell" x="434" y="315">F₂</text>
+  <rect class="bw" x="464" y="296" width="48" height="28" rx="4"/><text class="cell-b" x="488" y="315">B₂</text>
+  <rect class="idle" x="517" y="296" width="48" height="28" rx="4"/>
+  <text class="note-t" x="588" y="298">25% idle (earlier B₀)</text>
+
+  <!-- Time axis -->
+  <path class="axis" d="M144 344 H782"/>
+  <text class="sec" x="794" y="348" style="text-anchor:start">time</text>
+</svg>

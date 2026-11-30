@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img" aria-labelledby="title desc">
+  <title id="title">MoE on two GPUs: replicated experts versus expert parallelism</title>
+  <desc id="desc">Left: both GPUs replicate E0 and E1, keeping top-1 routing local with batch size 1 per expert. Right: GPU 0 owns E0 and GPU 1 owns E1, exchanging remote tokens via All-to-All so each expert processes a balanced batch of 2 tokens with half the expert memory per GPU.</desc>
+  <defs>
+    <marker id="ab" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="hb"/></marker>
+    <marker id="av" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="hv"/></marker>
+    <marker id="ac" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="hc"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;text-anchor:middle}
+      .div{stroke:#d9e3ea;stroke-width:2}
+      .gpu{fill:#f5f8fb;stroke:#afc3d1;stroke-width:1.8}
+      .stat{fill:#ffffff;stroke:#d9e3ea;stroke-width:1.6}
+      .stat-t{fill:#ffffff;stroke:#0e8c8c;stroke-width:1.6}
+      .blue{fill:#dce7f1;stroke:#17406b;stroke-width:1.8}
+      .violet{fill:#f3effa;stroke:#704cb2;stroke-width:1.8}
+      .teal{fill:#e2f4f4;stroke:#0e8c8c;stroke-width:1.8}
+      .fb{fill:none;stroke:#17406b;stroke-width:2.2;marker-end:url(#ab)}
+      .fv{fill:none;stroke:#704cb2;stroke-width:2.2;marker-end:url(#av)}
+      .fc{fill:none;stroke:#d4562e;stroke-width:2.8;marker-end:url(#ac)}
+      .hb{fill:#17406b}.hv{fill:#704cb2}.hc{fill:#d4562e}
+      .head{fill:#173452;font-size:18px;font-weight:750}
+      .head-t{fill:#0a7274;font-size:18px;font-weight:750}
+      .sub{fill:#536a7d;font-size:12.5px}
+      .g-lbl{fill:#536a7d;font-size:12px;font-weight:700;text-anchor:start}
+      .lb{fill:#17406b;font-size:14px;font-weight:700}
+      .lv{fill:#704cb2;font-size:14px;font-weight:700}
+      .lt{fill:#0a7274;font-size:13px;font-weight:700}
+      .lc{fill:#b8481f;font-size:12.5px;font-weight:750}
+      .st{fill:#173452;font-size:12.5px;text-anchor:start}
+      @media(prefers-color-scheme:dark){
+        .div{stroke:#2c4052}.gpu{fill:#162432;stroke:#3b556b}
+        .stat{fill:#12202d;stroke:#2c4052}.stat-t{fill:#12202d;stroke:#54d2d8}
+        .blue{fill:#24425f;stroke:#80b5d7}.violet{fill:#3b2b59;stroke:#c4a6ef}.teal{fill:#173b40;stroke:#54d2d8}
+        .fb{stroke:#80b5d7}.hb{fill:#80b5d7}.fv{stroke:#c4a6ef}.hv{fill:#c4a6ef}.fc{stroke:#f0a88c}.hc{fill:#f0a88c}
+        .head,.st{fill:#edf5fb}.head-t,.lt{fill:#54d2d8}.sub,.g-lbl{fill:#9fb2c4}
+        .lb{fill:#80b5d7}.lv{fill:#c4a6ef}.lc{fill:#f6b49a}
+      }
+    </style>
+  </defs>
+
+  <line class="div" x1="480" y1="18" x2="480" y2="386"/>
+
+  <!-- LEFT: NAIVE REPLICATED -->
+  <text class="head" x="240" y="34">Naive: replicate both experts</text>
+  <text class="sub" x="240" y="54">top-1 routing stays local on each GPU</text>
+
+  <!-- Left GPU 0 -->
+  <rect class="gpu" x="24" y="68" width="432" height="106" rx="8"/>
+  <text class="g-lbl" x="36" y="87">GPU 0</text>
+  <rect class="blue" x="44" y="96" width="32" height="28" rx="5"/><text class="lb" x="60" y="115">a</text>
+  <rect class="violet" x="44" y="132" width="32" height="28" rx="5"/><text class="lv" x="60" y="151">b</text>
+  <rect class="teal" x="112" y="106" width="74" height="44" rx="6"/><text class="lt" x="149" y="125">router</text><text class="sub" x="149" y="142">top-1</text>
+  <rect class="blue" x="294" y="84" width="144" height="36" rx="6"/><text class="lb" x="366" y="107">E₀ ← a</text>
+  <rect class="violet" x="294" y="128" width="144" height="36" rx="6"/><text class="lv" x="366" y="151">E₁ ← b</text>
+  <path class="fb" d="M76 110 L108 122"/><path class="fv" d="M76 146 L108 134"/>
+  <path class="fb" d="M186 123 L289 102"/><path class="fv" d="M186 133 L289 146"/>
+
+  <!-- Left GPU 1 -->
+  <rect class="gpu" x="24" y="190" width="432" height="106" rx="8"/>
+  <text class="g-lbl" x="36" y="209">GPU 1</text>
+  <rect class="blue" x="44" y="218" width="32" height="28" rx="5"/><text class="lb" x="60" y="237">c</text>
+  <rect class="violet" x="44" y="254" width="32" height="28" rx="5"/><text class="lv" x="60" y="273">d</text>
+  <rect class="teal" x="112" y="228" width="74" height="44" rx="6"/><text class="lt" x="149" y="247">router</text><text class="sub" x="149" y="264">top-1</text>
+  <rect class="blue" x="294" y="206" width="144" height="36" rx="6"/><text class="lb" x="366" y="229">E₀ ← c</text>
+  <rect class="violet" x="294" y="250" width="144" height="36" rx="6"/><text class="lv" x="366" y="273">E₁ ← d</text>
+  <path class="fb" d="M76 232 L108 244"/><path class="fv" d="M76 268 L108 256"/>
+  <path class="fb" d="M186 245 L289 224"/><path class="fv" d="M186 255 L289 268"/>
+
+  <!-- Left summary -->
+  <rect class="stat" x="24" y="310" width="432" height="72" rx="7"/>
+  <text class="st" x="38" y="332"><tspan font-weight="700">Memory:</tspan> 2 experts / GPU (4 copies total)</text>
+  <text class="st" x="38" y="352"><tspan font-weight="700">Compute:</tspan> 4 small GEMMs (1 tok each → low util.)</text>
+  <text class="st" x="38" y="372"><tspan font-weight="700">Comm:</tspan> none (local routing only)</text>
+
+  <!-- RIGHT: EXPERT PARALLEL -->
+  <text class="head-t" x="720" y="34">Expert Parallel: split experts</text>
+  <text class="sub" x="720" y="54">top-1 routing dispatches tokens to owning GPU</text>
+
+  <!-- Right GPU 0 -->
+  <rect class="gpu" x="504" y="68" width="432" height="106" rx="8"/>
+  <text class="g-lbl" x="516" y="87">GPU 0 (owns E₀)</text>
+  <rect class="blue" x="524" y="96" width="32" height="28" rx="5"/><text class="lb" x="540" y="115">a</text>
+  <rect class="violet" x="524" y="132" width="32" height="28" rx="5"/><text class="lv" x="540" y="151">b</text>
+  <rect class="teal" x="592" y="106" width="74" height="44" rx="6"/><text class="lt" x="629" y="125">router</text><text class="sub" x="629" y="142">top-1</text>
+  <rect class="blue" x="774" y="98" width="144" height="56" rx="6"/><text class="lb" x="846" y="122">E₀</text><text class="sub" x="846" y="142">batch: a, c (2 tok)</text>
+  <path class="fb" d="M556 110 L588 122"/><path class="fv" d="M556 146 L588 134"/>
+
+  <!-- Right GPU 1 -->
+  <rect class="gpu" x="504" y="190" width="432" height="106" rx="8"/>
+  <text class="g-lbl" x="516" y="209">GPU 1 (owns E₁)</text>
+  <rect class="blue" x="524" y="218" width="32" height="28" rx="5"/><text class="lb" x="540" y="237">c</text>
+  <rect class="violet" x="524" y="254" width="32" height="28" rx="5"/><text class="lv" x="540" y="273">d</text>
+  <rect class="teal" x="592" y="228" width="74" height="44" rx="6"/><text class="lt" x="629" y="247">router</text><text class="sub" x="629" y="264">top-1</text>
+  <rect class="violet" x="774" y="220" width="144" height="56" rx="6"/><text class="lv" x="846" y="244">E₁</text><text class="sub" x="846" y="264">batch: b, d (2 tok)</text>
+  <path class="fb" d="M556 232 L588 244"/><path class="fv" d="M556 268 L588 256"/>
+
+  <!-- Local routes -->
+  <path class="fb" d="M666 118 H769"/><text class="lb" x="718" y="110" font-size="12">a</text>
+  <path class="fv" d="M666 258 H769"/><text class="lv" x="718" y="276" font-size="12">d</text>
+
+  <!-- Cross-GPU All-to-All -->
+  <path class="fc" d="M666 134 H690 L744 240 H769"/>
+  <path class="fc" d="M666 242 H690 L744 136 H769"/>
+  <text class="lc" x="692" y="162">b</text>
+  <text class="lc" x="692" y="224">c</text>
+  <text class="lc" x="846" y="186">All-to-All (dispatch + return)</text>
+
+  <!-- Right summary -->
+  <rect class="stat-t" x="504" y="310" width="432" height="72" rx="7"/>
+  <text class="st" x="518" y="332"><tspan font-weight="700">Memory:</tspan> 1 expert / GPU (½ expert weights)</text>
+  <text class="st" x="518" y="352"><tspan font-weight="700">Compute:</tspan> 2 larger GEMMs (2 tok each → higher util.)</text>
+  <text class="st" x="518" y="372"><tspan font-weight="700">Comm:</tspan> All-to-All cross-GPU dispatch &amp; return</text>
+</svg>
