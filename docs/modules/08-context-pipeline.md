@@ -1,4 +1,4 @@
-# Module 8 — Context, pipeline, and expert parallelism
+# Module 8 — More Axes of Parallelism
 
 ## Purpose
 
@@ -98,61 +98,6 @@ the exposed cost. See the [Megatron Core context-parallel guide](https://docs.nv
 
 ---
 
-## Pipeline parallelism (PP)
-
-Pipeline parallelism partitions the model *by depth*: layers $1 \dots L$ are
-divided across $N_{pp}$ sequential stages.
-
-### All-forward-all-backward (AFAB / GPipe)
-
-All $M$ micro-batches execute forward through the pipeline before backward
-starts. Each micro-batch then traverses the stages in reverse depth order; the
-order of micro-batches is schedule-dependent.
-
-- **Bubble fraction:** $F_{\text{bubble}} = \frac{N_{pp} - 1}{M + N_{pp} - 1}$. Under balanced stage times and negligible communication, $F_{\text{bubble}}<0.1$
-  requires $M>9(N_{pp}-1)$. At $N_{pp}=4,M=16$, the fraction is $3/19\approx15.8\%$.
-- **Activation residency:** Stage 1 must hold activations for all $M$ micro-batches
-  in memory until backward begins, causing severe activation memory spikes.
-
-### One-forward-one-backward (1F1B)
-
-After a stage-dependent warmup, each stage alternates executing
-one forward micro-batch and one backward micro-batch:
-
-- Frees activations immediately after each backward micro-step.
-- Reduces the number of outstanding micro-batch activations to roughly the
-  pipeline depth in the standard non-interleaved schedule. It does not guarantee
-  that a model fits: weights, buffers, and activation sizes still matter.
-- Has the same ideal bubble fraction as AFAB under the balanced schedule model,
-  while reducing activation residency.
-
-### Interleaved and zero-bubble schedules
-
-Interleaved 1F1B assigns multiple non-consecutive virtual stages to each
-physical device (e.g. device 0 runs layers 1–4 and 17–20). In an ideal balanced model, $v$ virtual stages can reduce the bubble term
-roughly by $v$, while introducing more boundary transfers. Actual benefit depends
-on schedule constraints, micro-batch count, stage balance, and communication.
-
-### Communication at a stage boundary
-
-For a boundary activation of shape $B\times T\times d$ with $b$ bytes
-per element, one forward activation and one backward gradient transfer about
-$2BTdb$ bytes per micro-batch across that boundary, assuming matching
-dtypes and shapes. Link bandwidth, latency, stage imbalance and overlap control
-how much transfer is visible in step time. More micro-batches mean more messages;
-total bytes also depend on the global batch and schedule.
-
-### Interactive pipeline schedule simulator
-
-To explore how these pipeline schedules behave under different numbers of stages ($N_{pp}$; $p$ in the simulator) and micro-batches ($M$; $m$ in the simulator), launch the dedicated interactive simulator:
-
-!!! tip "Interactive Visualization Lab"
-    Experiment with Naive, GPipe / AFAB, 1F1B, and Interleaved 1F1B schedules in a visual step-by-step simulator. Distinguish idle/useful ratio $r=(N_{pp}-1)/M$ from idle/total fraction $r/(1+r)$, track activation memory accumulation across GPUs, and watch peer-to-peer tensor transfers along stage boundaries.
-
-    [:material-play-circle-outline: Launch Pipeline Parallelism Simulator](../demos/pipeline-parallelism.html){ .md-button .md-button--primary target="_blank" }
-
----
-
 ## Expert Parallelism (EP)
 
 In Mixture of Experts (MoE) models, dense MLP layers are replaced with $E$
@@ -215,7 +160,81 @@ padding and optional token dropping can bound or regularize shapes, but affect
 memory, compute, and potentially model behavior. See the
 [Megatron Core MoE guide](https://docs.nvidia.com/megatron-core/developer-guide/latest/user-guide/features/moe.html).
 
-## Map communication to the network
+---
+
+## Pipeline parallelism (PP)
+
+Pipeline parallelism partitions the model *by depth*: layers $1 \dots L$ are
+divided across $N_{pp}$ sequential stages.
+
+### All-forward-all-backward (AFAB / GPipe)
+
+All $M$ micro-batches execute forward through the pipeline before backward
+starts. Each micro-batch then traverses the stages in reverse depth order; the
+order of micro-batches is schedule-dependent.
+
+- **Bubble fraction:** $F_{\text{bubble}} = \frac{N_{pp} - 1}{M + N_{pp} - 1}$. Under balanced stage times and negligible communication, $F_{\text{bubble}}<0.1$
+  requires $M>9(N_{pp}-1)$. At $N_{pp}=4,M=16$, the fraction is $3/19\approx15.8\%$.
+- **Activation residency:** Stage 1 must hold activations for all $M$ micro-batches
+  in memory until backward begins, causing severe activation memory spikes.
+
+### One-forward-one-backward (1F1B)
+
+After a stage-dependent warmup, each stage alternates executing
+one forward micro-batch and one backward micro-batch:
+
+- Frees activations immediately after each backward micro-step.
+- Reduces the number of outstanding micro-batch activations to roughly the
+  pipeline depth in the standard non-interleaved schedule. It does not guarantee
+  that a model fits: weights, buffers, and activation sizes still matter.
+- Has the same ideal bubble fraction as AFAB under the balanced schedule model,
+  while reducing activation residency.
+
+### Interleaved and zero-bubble schedules
+
+Interleaved 1F1B assigns multiple non-consecutive virtual stages to each
+physical device (e.g. device 0 runs layers 1–4 and 17–20). In an ideal balanced model, $v$ virtual stages can reduce the bubble term
+roughly by $v$, while introducing more boundary transfers. Actual benefit depends
+on schedule constraints, micro-batch count, stage balance, and communication.
+
+### Communication at a stage boundary
+
+For a boundary activation of shape $B\times T\times d$ with $b$ bytes
+per element, one forward activation and one backward gradient transfer about
+$2BTdb$ bytes per micro-batch across that boundary, assuming matching
+dtypes and shapes. Link bandwidth, latency, stage imbalance and overlap control
+how much transfer is visible in step time. More micro-batches mean more messages;
+total bytes also depend on the global batch and schedule.
+
+### Interactive pipeline schedule simulator
+
+To explore how these pipeline schedules behave under different numbers of stages ($N_{pp}$; $p$ in the simulator) and micro-batches ($M$; $m$ in the simulator), launch the dedicated interactive simulator:
+
+!!! tip "Interactive Visualization Lab"
+    Experiment with Naive, GPipe / AFAB, 1F1B, and Interleaved 1F1B schedules in a visual step-by-step simulator. Distinguish idle/useful ratio $r=(N_{pp}-1)/M$ from idle/total fraction $r/(1+r)$, track activation memory accumulation across GPUs, and watch peer-to-peer tensor transfers along stage boundaries.
+
+    [:material-play-circle-outline: Launch Pipeline Parallelism Simulator](../demos/pipeline-parallelism.html){ .md-button .md-button--primary target="_blank" }
+
+---
+
+## Composition: layouts and network speed
+
+A rank layout is a tensor of device coordinates. For example, with $N_{dp}=2$,
+$N_{tp}=2$, and $N_{cp}=N_{pp}=1$, arrange four GPUs as follows:
+
+| | TP 0 | TP 1 |
+| --- | --- | --- |
+| DP 0, node 0 | GPU 0 | GPU 1 |
+| DP 1, node 1 | GPU 2 | GPU 3 |
+
+Each row is a TP group; each column is a DP group. In this placement, frequent
+TP collectives stay within a node and DP synchronization crosses nodes. The
+same logical tensor can be mapped differently to physical GPUs, changing which
+links carry each collective. GPU links inside a node typically have different
+bandwidth and latency from the inter-node fabric; actual topology and achieved
+transfer rates matter.
+
+### Map communication to the network
 
 There is no universally optimal nesting of PP, DP, FSDP, EP, TP, and CP.
 Place groups according to the exposed communication on their critical path.

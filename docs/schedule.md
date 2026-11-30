@@ -140,13 +140,13 @@ exercise and later checkpoint discussion.
 
 ### Block 6 — Advanced sharding, multidimensional parallelism & Project Studio 2
 
-**5 sessions · 6h15 · [Module 6: FSDP and ZeRO](modules/06-fsdp.md) continued (session 21), [Module 7: Tensor parallelism](modules/07-tensor-parallelism.md) ([slides](slides/07-tensor-parallelism.pdf){ target="_blank" }, sessions 20–21), [Module 8: Context, pipeline, and expert parallelism](modules/08-context-pipeline.md) ([slides](slides/08-context-pipeline.pdf){ target="_blank" }, sessions 22–23), Project Studio 2 (session 24)**
+**5 sessions · 6h15 · [Module 6: FSDP and ZeRO](modules/06-fsdp.md) continued (session 21), [Module 7: Tensor parallelism](modules/07-tensor-parallelism.md) ([slides](slides/07-tensor-parallelism.pdf){ target="_blank" }, sessions 20–21), [Module 8: More Axes of Parallelism](modules/08-context-pipeline.md) ([slides](slides/08-context-pipeline.pdf){ target="_blank" }, sessions 22–23), Project Studio 2 (session 24)**
 
 | Session | Mode | Focus | Output |
 | ---: | --- | --- | --- |
 | 20 | Theory | Tensor and sequence parallelism: column/row matrix partitioning, intermediate collective elimination, GQA attention head divisibility, and sequence parallelism (SP) activation reduction | TP derivation & layout ledger |
 | 21 | Practice | Save full and sharded checkpoints from two FSDP2 ranks and reload both in one process (short); implement column/row-parallel layers and their autograd collectives; verify two-rank forward/backward equivalence with Gloo | Resharded checkpoint check, format decisions and verified TP gradients |
-| 22 | Theory | Context, pipeline & expert parallelism: Sequence Parallelism vs Context Parallelism, Ring Attention with online softmax, 1F1B vs AFAB bubble ratios ([interactive simulator](demos/pipeline-parallelism.html){ target="_blank" }), Expert Parallelism (EP) All-to-All communication, and placement based on exposed communication and topology ([parallelism composer](demos/parallelism-composer.html){ target="_blank" }) | Parallelism strategy rules & cost models |
+| 22 | Theory | More Axes of Parallelism: Sequence Parallelism vs Context Parallelism, Ring Attention with online softmax, 1F1B vs AFAB bubble ratios ([interactive simulator](demos/pipeline-parallelism.html){ target="_blank" }), Expert Parallelism (EP) All-to-All communication, and placement based on exposed communication and topology ([parallelism composer](demos/parallelism-composer.html){ target="_blank" }) | Parallelism strategy rules & cost models |
 | 23 | Practice | Multidimensional cluster sizing: compose two layouts with the same device count ($W = N_{dp} \times N_{tp} \times N_{cp} \times N_{pp}$); compare persistent state and pipeline bubbles; place the groups on the network and defend one configuration | Two layouts and one defended choice |
 | 24 | Project Studio | **Reproduction Studio 2 — Scaling Experiments & Failure Diagnosis**: Dedicated team hackathon; launch scaling or ablation experiments on target claims, debug CUDA/distributed errors, and triage unexpected loss curves or throughput anomalies | Preliminary experimental results & ablation checkpoints |
 

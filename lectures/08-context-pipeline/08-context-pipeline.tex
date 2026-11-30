@@ -1,8 +1,8 @@
 \documentclass[handout]{beamer}
 \input{../common/preamble.tex}
 \input{../common/parallelism-visuals.tex}
-\title[TASLLM -- Module 8]{Module 8: Context, Pipeline and Expert Parallelism\\[4pt]
-\normalsize\itshape Splitting Context, Depth, and Experts}
+\title[TASLLM -- Module 8]{Module 8: More Axes of Parallelism\\[4pt]
+\normalsize\itshape CP, EP, PP and Composition}
 \date{\today}
 
 \begin{document}
@@ -20,7 +20,7 @@
   \vspace{10pt}
   \textbf{\textcolor{accentdark}{Last time:}} data parallelism splits the batch, FSDP shards the state, tensor parallelism splits a layer's width.\par
   \vspace{10pt}
-  \textbf{\textcolor{signaldark}{Today:}} the remaining axes: sequence (CP), depth (PP) and experts (EP), then how all of them compose on one cluster.
+  \textbf{\textcolor{signaldark}{Today:}} the remaining axes: sequence (CP), experts (EP), and depth (PP), then how all of them compose on one cluster.
 \end{frame}
 \learninggoals
 {Distinguish context parallelism from sequence parallelism.}
@@ -28,30 +28,9 @@
 {Trace pipeline schedules and explain how expert parallelism routes tokens.}
 {Map parallel dimensions to a real cluster topology.}
 
-\section{Context parallelism}
+\section{Context and expert parallelism}
 
-\begin{frame}{Parallelism map: CP splits the context}
-  \centering
-  \ParallelLegend\par\vspace{6pt}
-  \begin{tikzpicture}
-    \node[parallel device] (g0) at (-2.7,0) {\ParallelCardTwo{GPU 0}
-      {\ParallelFull{themenavy}}{same layer weights $\theta$}
-    {\ParallelLeft{leafreddraw}}{tokens 0 $\to Q_0,K_0,V_0$}};
-    \node[parallel device] (g1) at (2.7,0) {\ParallelCardTwo{GPU 1}
-      {\ParallelFull{themenavy}}{same layer weights $\theta$}
-    {\ParallelRight{leafreddraw}}{tokens 1 $\to Q_1,K_1,V_1$}};
-    \node[parallel exchange] (comm) at (0,-2.0) {attention: exchange key/value blocks};
-    \draw[parallel connection] (g0.south) -- (g0.south |- comm.north);
-    \draw[parallel connection] (g1.south) -- (g1.south |- comm.north);
-  \end{tikzpicture}
-  \par\vspace{10pt}
-  \begin{minipage}{.92\linewidth}\small\raggedright
-    \textbf{What changes?}     Each GPU owns different positions of one sequence. Queries need visible keys and values from other GPUs.
-  \end{minipage}\par\vspace{4pt}
-  {\scriptsize Causality masks future tokens; weight gradients also synchronize across context ranks.}
-\end{frame}
-
-\begin{frame}{Two techniques shard the sequence axis for different reasons}
+\begin{frame}{CP shards the sequence but is not SP}
   \begin{columns}[t]
     \begin{column}{0.47\linewidth}
       \begin{block}{Sequence parallelism}
@@ -67,20 +46,6 @@
   \begin{alertblock}{The hard part}
     Attention couples every local query with keys and values that may live on every other rank.
   \end{alertblock}
-\end{frame}
-
-\begin{frame}{Most layers are local after token sharding}
-  With $T$ split over $N_{cp}$ context ranks, each rank owns roughly $T/N_{cp}$ positions.
-  \begin{itemize}
-      \setlength{\itemsep}{7pt}
-    \item tokenwise normalization and MLPs operate locally
-    \item residual additions operate locally
-    \item attention needs remote key-value blocks
-    \item some losses and metrics need global reductions
-  \end{itemize}
-  \begin{block}{Memory effect}
-    Token activation memory falls roughly with $1/N_{cp}$, while communication appears inside every attention layer.
-  \end{block}
 \end{frame}
 
 \begin{frame}{Ring attention rotates key-value blocks}
@@ -119,7 +84,163 @@
   Final attention is $o/\ell$. Rescaling preserves contributions computed under earlier maxima.
 \end{frame}
 
+\begin{frame}{EP: From one dense MLP to routed experts}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.95,transform shape,every node/.style={font=\scriptsize,align=center},
+      tok/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=.78cm,minimum height=.58cm,font=\scriptsize\bfseries,text=signaldark},
+      mlp/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.45cm,minimum height=2.18cm,font=\scriptsize\bfseries,text=themeblue},
+      router/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=1.35cm,minimum height=.62cm,font=\scriptsize\bfseries,text=accentdark},
+      eon0/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2pt,minimum width=1.15cm,minimum height=.44cm,font=\scriptsize\bfseries,text=themeblue},
+      eon1/.style={draw=accentvioletdraw,fill=accentvioletbg,rounded corners=2pt,minimum width=1.15cm,minimum height=.44cm,font=\scriptsize\bfseries,text=accentviolet},
+      eoff/.style={draw=neutrallight,dashed,fill=neutralbg,rounded corners=2pt,minimum width=1.15cm,minimum height=.44cm,font=\scriptsize,text=inkmuted},
+      sum/.style={draw=themeink,fill=white,circle,minimum size=.54cm,inner sep=0pt,font=\small\bfseries,text=themeink},
+      outbox/.style={draw=themebluedraw,fill=white,rounded corners=2.5pt,minimum width=.88cm,minimum height=.58cm,font=\scriptsize\bfseries,text=themeink},
+      arr/.style={-{Stealth[length=3.5pt]},thick,themeink},
+    arroff/.style={-{Stealth[length=3pt]},thin,dashed,neutrallight}]
 
+    % Clean vertical divider
+    \draw[panelborder,thick] (3.35,-1.10) -- (3.35,2.75);
+
+    % ==================== LEFT: DENSE MLP ====================
+    \node[font=\small\bfseries,text=themeink] at (1.15,2.52) {Dense MLP};
+    \node[font=\tiny,text=inkmuted] at (1.15,2.18) {all parameters active for every token};
+
+    \node[tok] (dx) at (-.35,.65) {$x$};
+    \node[mlp] (dm) at (1.15,.65) {Dense\\MLP\\[-1pt]\tiny (large)};
+    \node[outbox] (dy) at (2.65,.65) {$y(x)$};
+    \draw[arr] (dx)--(dm);
+    \draw[arr] (dm)--(dy);
+
+    % ==================== RIGHT: MIXTURE OF EXPERTS ====================
+    \node[font=\small\bfseries,text=accentdark] at (7.35,2.52) {Mixture of Experts (MoE)};
+    \node[font=\tiny,text=inkmuted] at (7.35,2.18) {router activates only top-$k$ of $E$ expert MLPs (here $k{=}2, E{=}4$)};
+
+    \node[tok] (mx) at (4.10,.65) {$x$};
+    \node[router] (mr) at (5.60,.65) {router\\[-1pt]\tiny top-$k$};
+    \node[eon0] (me0) at (7.65,1.52) {$\text{MLP}_0$};
+    \node[eoff] (me1) at (7.65,.94) {$\text{MLP}_1$};
+    \node[eon1] (me2) at (7.65,.36) {$\text{MLP}_2$};
+    \node[eoff] (me3) at (7.65,-.22) {$\text{MLP}_3$};
+    \node[sum] (msum) at (9.45,.94) {$\Sigma$};
+    \node[outbox] (my) at (10.70,.94) {$y(x)$};
+
+    % Clean left-to-right routing (zero crossing lines)
+    \draw[arr] (mx.east) -- (mr.west);
+    \draw[arr,themebluedraw] (mr.east) -- (me0.west);
+    \draw[arroff] (mr.east) -- (me1.west);
+    \draw[arr,accentvioletdraw] (mr.east) -- (me2.west);
+    \draw[arroff] (mr.east) -- (me3.west);
+
+    % Active experts -> weighted sum -> output
+    \draw[arr,themebluedraw] (me0.east) -| node[pos=.28,above=1pt,font=\tiny\bfseries,text=themeblue]{$p_0(x)$} (msum.north);
+    \draw[arr,accentvioletdraw] (me2.east) -| node[pos=.28,below=1pt,font=\tiny\bfseries,text=accentviolet]{$p_2(x)$} (msum.south);
+    \draw[arr] (msum)--(my);
+
+    \node[font=\tiny,text=inkmuted] at (7.65,-.76) {dashed experts skipped};
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \[
+    y(x)=\sum_{e\in\operatorname{top-}k(x)}p_e(x)\,\operatorname{MLP}_e(x)
+  \]
+  \small Total parameters scale with $E$; active compute per token scales only with top-$k$.
+\end{frame}
+
+\begin{frame}{MoE on two GPUs: replicated experts vs.\ expert parallelism}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.95,transform shape,every node/.style={font=\scriptsize,align=center},
+      gpu/.style={draw=neutrallight,fill=panelbg!45,rounded corners=3pt},
+      tok0/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2pt,minimum width=.42cm,minimum height=.38cm,inner sep=1pt,font=\scriptsize\bfseries,text=themeblue},
+      tok1/.style={draw=accentvioletdraw,fill=accentvioletbg,rounded corners=2pt,minimum width=.42cm,minimum height=.38cm,inner sep=1pt,font=\scriptsize\bfseries,text=accentviolet},
+      router/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum width=.92cm,minimum height=.56cm,font=\tiny\bfseries,text=accentdark},
+      e0/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.65cm,minimum height=.52cm,font=\scriptsize},
+      e1/.style={draw=accentvioletdraw,fill=accentvioletbg,rounded corners=2.5pt,minimum width=1.65cm,minimum height=.52cm,font=\scriptsize},
+      stat/.style={draw=panelborder,fill=white,rounded corners=2.5pt,font=\tiny,align=left,inner sep=4pt,text width=5.05cm},
+      arr/.style={-{Stealth[length=3.5pt]},thick,themeink},
+    comm/.style={-{Stealth[length=4pt]},very thick,leafreddraw}]
+
+    % Simple vertical divider between the two cases
+    \draw[panelborder,thick] (2.95,-1.40) -- (2.95,3.78);
+
+    % ==================== LEFT: NAIVE (REPLICATED) ====================
+    \node[font=\small\bfseries,text=themeink] at (-.10,3.58) {Naive: replicate both experts};
+    \node[font=\tiny,text=inkmuted] at (-.10,3.28) {top-1 routing stays local on each GPU};
+
+    % Left GPU 0
+    \draw[gpu] (-2.75,1.62) rectangle (2.55,3.06);
+    \node[anchor=north west,font=\tiny\bfseries,text=inkmuted] at (-2.68,3.02) {GPU 0};
+    \node[tok0] (la) at (-2.25,2.42) {$a$};
+    \node[tok1] (lb) at (-2.25,1.92) {$b$};
+    \node[router] (lr0) at (-1.15,2.17) {router\\top-1};
+    \node[e0] (le0) at (1.50,2.60) {\textbf{$E_0$} $\leftarrow$ $a$};
+    \node[e1] (le1) at (1.50,1.94) {\textbf{$E_1$} $\leftarrow$ $b$};
+    \draw[arr,themebluedraw] (la.east)--(lr0.west);
+    \draw[arr,accentvioletdraw] (lb.east)--(lr0.west);
+    \draw[arr,themebluedraw] (lr0.east)--(le0.west);
+    \draw[arr,accentvioletdraw] (lr0.east)--(le1.west);
+
+    % Left GPU 1
+    \draw[gpu] (-2.75,-.12) rectangle (2.55,1.32);
+    \node[anchor=north west,font=\tiny\bfseries,text=inkmuted] at (-2.68,1.28) {GPU 1};
+    \node[tok0] (lc) at (-2.25,.68) {$c$};
+    \node[tok1] (ld) at (-2.25,.18) {$d$};
+    \node[router] (lr1) at (-1.15,.43) {router\\top-1};
+    \node[e0] (le2) at (1.50,.86) {\textbf{$E_0$} $\leftarrow$ $c$};
+    \node[e1] (le3) at (1.50,.20) {\textbf{$E_1$} $\leftarrow$ $d$};
+    \draw[arr,themebluedraw] (lc.east)--(lr1.west);
+    \draw[arr,accentvioletdraw] (ld.east)--(lr1.west);
+    \draw[arr,themebluedraw] (lr1.east)--(le2.west);
+    \draw[arr,accentvioletdraw] (lr1.east)--(le3.west);
+
+    % Left summary card
+    \node[stat] at (-.10,-.85) {%
+      \textbf{Memory:} 2 experts / GPU (4 copies total)\\
+      \textbf{Compute:} 4 small GEMMs (\textbf{1 tok} each $\rightarrow$ low util.)\\
+    \textbf{Comm:} none (local routing only)};
+
+    % ==================== RIGHT: SPLIT (EXPERT PARALLEL) ====================
+    \node[font=\small\bfseries,text=accentdark] at (6.00,3.58) {Expert Parallel: split experts};
+    \node[font=\tiny,text=inkmuted] at (6.00,3.28) {top-1 routing dispatches tokens to owning GPU};
+
+    % Right GPU 0
+    \draw[gpu] (3.35,1.62) rectangle (8.65,3.06);
+    \node[anchor=north west,font=\tiny\bfseries,text=inkmuted] at (3.42,3.02) {GPU 0 (owns $E_0$)};
+    \node[tok0] (ra) at (3.85,2.42) {$a$};
+    \node[tok1] (rb) at (3.85,1.92) {$b$};
+    \node[router] (rr0) at (4.95,2.17) {router\\top-1};
+    \node[e0,minimum height=.72cm,minimum width=1.75cm] (re0) at (7.58,2.17) {\textbf{$E_0$}\\[-1pt]\tiny batch: $a,\,c$ (2 tok)};
+    \draw[arr,themebluedraw] (ra.east)--(rr0.west);
+    \draw[arr,accentvioletdraw] (rb.east)--(rr0.west);
+
+    % Right GPU 1
+    \draw[gpu] (3.35,-.12) rectangle (8.65,1.32);
+    \node[anchor=north west,font=\tiny\bfseries,text=inkmuted] at (3.42,1.28) {GPU 1 (owns $E_1$)};
+    \node[tok0] (rc) at (3.85,.68) {$c$};
+    \node[tok1] (rd) at (3.85,.18) {$d$};
+    \node[router] (rr1) at (4.95,.43) {router\\top-1};
+    \node[e1,minimum height=.72cm,minimum width=1.75cm] (re1) at (7.58,.43) {\textbf{$E_1$}\\[-1pt]\tiny batch: $b,\,d$ (2 tok)};
+    \draw[arr,themebluedraw] (rc.east)--(rr1.west);
+    \draw[arr,accentvioletdraw] (rd.east)--(rr1.west);
+
+    % Local routes (top and bottom)
+    \draw[arr,themebluedraw] ([yshift=4pt]rr0.east) -- node[above=1pt,font=\tiny\bfseries,text=themeblue]{$a$} ([yshift=4pt]re0.west);
+    \draw[arr,accentvioletdraw] ([yshift=-4pt]rr1.east) -- node[below=1pt,font=\tiny\bfseries,text=accentviolet]{$d$} ([yshift=-4pt]re1.west);
+
+    % Cross-GPU All-to-All routes
+    \draw[comm] ([yshift=-4pt]rr0.east) -- (5.68,2.03) -- (6.36,.57) -- ([yshift=4pt]re1.west);
+    \draw[comm] ([yshift=4pt]rr1.east) -- (5.68,.57) -- (6.36,2.03) -- ([yshift=-4pt]re0.west);
+    \node[font=\tiny\bfseries,text=signaldark,fill=panelbg!45,inner sep=1pt] at (5.76,1.72) {$b$};
+    \node[font=\tiny\bfseries,text=signaldark,fill=panelbg!45,inner sep=1pt] at (5.76,.92) {$c$};
+    \node[font=\tiny\bfseries,text=signaldark,fill=white,inner sep=1.5pt] at (7.48,1.47) {All-to-All (dispatch + return)};
+
+    % Right summary card
+    \node[stat,draw=accentdarkdraw!60] at (6.00,-.85) {%
+      \textbf{Memory:} \textcolor{accentdark}{1 expert / GPU} ($\tfrac{1}{2}$ expert weights)\\
+      \textbf{Compute:} \textcolor{accentdark}{2 larger GEMMs (\textbf{2 tok} each $\rightarrow$ higher util.)}\\
+    \textbf{Comm:} \textcolor{signaldark}{All-to-All} cross-GPU dispatch \& return};
+  \end{tikzpicture}
+  \par\vspace{6pt}
+  \footnotesize Ideal balanced top-1 routing: same total FLOPs (4 token--expert evaluations), trading All-to-All communication for half the expert memory and larger expert batches.
+\end{frame}
 
 \section{Pipeline parallelism}
 
@@ -140,13 +261,75 @@
   \end{block}
 \end{frame}
 
+\begin{frame}{Two stages: compare Naive, AFAB, and 1F1B schedules}
+  \centering
+  \begin{tikzpicture}[x=.66cm,y=.62cm,every node/.style={font=\scriptsize,align=center},
+      fw/.style={draw=themebluedraw,fill=themebluebg,rounded corners=1.2pt,minimum width=.62cm,minimum height=.46cm,inner sep=1pt},
+      bw/.style={draw=leafreddraw,fill=leafredbg,rounded corners=1.2pt,minimum width=.62cm,minimum height=.46cm,inner sep=1pt},
+      idle/.style={draw=neutrallight,dashed,rounded corners=1.2pt,minimum width=.62cm,minimum height=.46cm,inner sep=1pt},
+      fwbig/.style={draw=themebluedraw,fill=themebluebg,rounded corners=1.5pt,minimum width=1.94cm,minimum height=.46cm,inner sep=1pt},
+      bwbig/.style={draw=leafreddraw,fill=leafredbg,rounded corners=1.5pt,minimum width=1.94cm,minimum height=.46cm,inner sep=1pt},
+    idlebig/.style={draw=neutrallight,dashed,rounded corners=1.5pt,minimum width=1.94cm,minimum height=.46cm,inner sep=1pt}]
+
+    % ---- NAIVE (M=1, same total batch = 3 slots wide) ----
+    \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-.55,7.35) {Naive ($M{=}1$)};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,6.55) {stage 0};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,5.65) {stage 1};
+    \node[fwbig] at (1.0,6.55) {$F$ (full batch)};
+    \node[idlebig] at (4.0,6.55) {};
+    \node[idlebig] at (7.0,6.55) {};
+    \node[bwbig] at (10.0,6.55) {$B$ (full batch)};
+    \node[idlebig] at (1.0,5.65) {};
+    \node[fwbig] at (4.0,5.65) {$F$ (full batch)};
+    \node[bwbig] at (7.0,5.65) {$B$ (full batch)};
+    \node[idlebig] at (10.0,5.65) {};
+    \node[anchor=west,font=\tiny\bfseries,text=signaldark] at (11.75,6.10) {50\% idle};
+
+    % Solid separator 1
+    \draw[panelborder,thick] (-2.95,5.02) -- (13.3,5.02);
+
+    % ---- AFAB (M=3) ----
+    \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-.55,4.48) {AFAB ($M{=}3$)};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,3.68) {stage 0};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,2.78) {stage 1};
+    \foreach \i/\v in {0/0,1/1,2/2}{\node[fw] at (\i,3.68) {$F_\v$};}
+    \foreach \i in {3,4}{\node[idle] at (\i,3.68) {};}
+    \foreach \i/\v in {5/0,6/1,7/2}{\node[bw] at (\i,3.68) {$B_\v$};}
+    \node[idle] at (0,2.78) {}; \node[idle] at (7,2.78) {};
+    \foreach \i/\v in {1/0,2/1,3/2}{\node[fw] at (\i,2.78) {$F_\v$};}
+    \foreach \i/\v in {4/0,5/1,6/2}{\node[bw] at (\i,2.78) {$B_\v$};}
+    \node[anchor=west,font=\tiny\bfseries,text=accentdark] at (7.75,3.23) {25\% idle (shorter makespan)};
+
+    % Solid separator 2
+    \draw[panelborder,thick] (-2.95,2.15) -- (13.3,2.15);
+
+    % ---- 1F1B (M=3) ----
+    \node[anchor=east,font=\scriptsize\bfseries,text=themeink] at (-.55,1.62) {1F1B ($M{=}3$)};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,.82) {stage 0};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (-.55,-.08) {stage 1};
+    \foreach \i/\v in {0/0,1/1,4/2}{\node[fw] at (\i,.82) {$F_\v$};}
+    \foreach \i/\v in {3/0,5/1,7/2}{\node[bw] at (\i,.82) {$B_\v$};}
+    \foreach \i in {2,6}{\node[idle] at (\i,.82) {};}
+    \foreach \i/\v in {1/0,3/1,5/2}{\node[fw] at (\i,-.08) {$F_\v$};}
+    \foreach \i/\v in {2/0,4/1,6/2}{\node[bw] at (\i,-.08) {$B_\v$};}
+    \foreach \i in {0,7}{\node[idle] at (\i,-.08) {};}
+    \node[anchor=west,font=\tiny\bfseries,text=accentdark] at (7.75,.37) {25\% idle (earlier $B_0$)};
+
+    % Time axis & compact legend
+    \draw[-{Stealth[length=4pt]},thick,themeink] (-.45,-.88)--(11.5,-.88) node[right,font=\scriptsize]{time};
+    \node[anchor=east,font=\tiny,text=inkmuted] at (11.5,-1.40) {\textcolor{themebluedraw}{\textbf{$F_i$}: forward}\quad\textcolor{leafreddraw}{\textbf{$B_i$}: backward}\quad dashed: idle bubble};
+  \end{tikzpicture}
+\end{frame}
+
 \begin{frame}{Pipeline bubbles shrink as micro-batches increase}
-  For $N_{pp}$ balanced stages, $M$ micro-batches, and negligible communication, with AFAB or 1F1B:
+  For $N_{pp}$ balanced stages, $M$ micro-batches, and negligible communication, with Naive ($M{=}1$), AFAB, or 1F1B:
   \[
     \text{utilization}=\frac{M}{M+N_{pp}-1},
     \qquad
     \text{bubble (idle) fraction}=\frac{N_{pp}-1}{M+N_{pp}-1}
   \]
+  {\footnotesize\color{inkmuted}Check the previous slide ($N_{pp}{=}2$): $M{=}1 \Rightarrow 50\%$ idle; $M{=}3 \Rightarrow 25\%$ idle.\par}
+  \vspace{4pt}
   \begin{block}{Worked example}
     $N_{pp}=4$, $M=16$ gives idle fraction $3/19\approx15.8\%$.\\
     Below $10\%$ requires $M>9(N_{pp}-1)$, hence at least 28 micro-batches here.
@@ -154,34 +337,6 @@
   \begin{alertblock}{Trade-off}
     More micro-batches reduce bubbles but create smaller, less efficient kernels and more activation bookkeeping.
   \end{alertblock}
-\end{frame}
-
-\begin{frame}{Two stages, three micro-batches: compare schedules}
-  \centering
-  \begin{tikzpicture}[x=.75cm,y=.7cm,every node/.style={font=\scriptsize,align=center},
-    fw/.style={draw=themebluedraw,fill=themebluebg,minimum width=.72cm,minimum height=.48cm,inner sep=1pt},
-    bw/.style={draw=leafreddraw,fill=leafredbg,minimum width=.72cm,minimum height=.48cm,inner sep=1pt},
-    idle/.style={draw=neutrallight,dashed,minimum width=.72cm,minimum height=.48cm,inner sep=1pt}]
-    \node[anchor=east,font=\scriptsize\bfseries] at (-.7,3.7) {AFAB};
-    \node[anchor=east,font=\scriptsize] at (-.7,3.05) {stage 0}; \node[anchor=east,font=\scriptsize] at (-.7,2.35) {stage 1};
-    \foreach \i/\v in {0/0,1/1,2/2}{\node[fw] at (\i,3.05) {$F_\v$};}
-    \foreach \i in {3,4}{\node[idle] at (\i,3.05) {};}
-    \foreach \i/\v in {5/0,6/1,7/2}{\node[bw] at (\i,3.05) {$B_\v$};}
-    \node[idle] at (0,2.35) {}; \node[idle] at (7,2.35) {};
-    \foreach \i/\v in {1/0,2/1,3/2}{\node[fw] at (\i,2.35) {$F_\v$};}
-    \foreach \i/\v in {4/0,5/1,6/2}{\node[bw] at (\i,2.35) {$B_\v$};}
-    \node[anchor=east,font=\scriptsize\bfseries] at (-.7,1.45) {1F1B};
-    \node[anchor=east,font=\scriptsize] at (-.7,.8) {stage 0}; \node[anchor=east,font=\scriptsize] at (-.7,.1) {stage 1};
-    \foreach \i/\v in {0/0,1/1,4/2}{\node[fw] at (\i,.8) {$F_\v$};}
-    \foreach \i/\v in {3/0,5/1,7/2}{\node[bw] at (\i,.8) {$B_\v$};}
-    \foreach \i in {2,6}{\node[idle] at (\i,.8) {};}
-    \foreach \i/\v in {1/0,3/1,5/2}{\node[fw] at (\i,.1) {$F_\v$};}
-    \foreach \i/\v in {2/0,4/1,6/2}{\node[bw] at (\i,.1) {$B_\v$};}
-    \foreach \i in {0,7}{\node[idle] at (\i,.1) {};}
-    \draw[-{Stealth[length=4pt]},thick] (-.35,-.55)--(7.75,-.55) node[right,font=\scriptsize]{time};
-    \node[anchor=west,font=\scriptsize,align=left] at (8.25,2.3) {\textcolor{themebluedraw}{$F_i$: forward}\\[5pt]\textcolor{leafreddraw}{$B_i$: backward}\\[5pt]dashed: idle};
-  \end{tikzpicture}
-  \par\vspace{3pt}\footnotesize Equal-duration slots, zero transfer time, one optimizer update. Same ideal makespan; 1F1B releases activations earlier.
 \end{frame}
 
 \begin{frame}{Explore pipeline schedules interactively}
@@ -246,127 +401,211 @@
   \end{itemize}
 \end{frame}
 
-\section{Expert parallelism and composition}
+\section{Composition}
 
-\begin{frame}{From one dense MLP to routed experts}
-  \begin{columns}[c]
-    \begin{column}{.43\linewidth}
-      \begin{block}{Dense MLP}
-        Every token passes through the same MLP.
+\begin{frame}{The device mesh and subgroups}
+  \centering
+  {\footnotesize $W=N_{dp}\times N_{tp}\times N_{cp}\times N_{pp}$ \quad (example: $W{=}8$ GPUs,\; $N_{dp}{=}4,\; N_{tp}{=}2,\; N_{cp}{=}N_{pp}{=}1$)}\par
+  \vspace{5pt}
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.93,transform shape,every node/.style={font=\scriptsize,align=center},
+      nodebox/.style={draw=panelborder,fill=panelbg!55,rounded corners=4pt},
+      gpu/.style={draw=themebluedraw,fill=white,rounded corners=2.5pt,minimum width=1.18cm,minimum height=.58cm,font=\scriptsize\bfseries,text=themeink},
+      gpudp/.style={draw=accentvioletdraw,fill=accentvioletbg!65,rounded corners=2.5pt,minimum width=1.18cm,minimum height=.58cm,font=\scriptsize\bfseries,text=accentviolet},
+      tparr/.style={{Stealth[length=3.5pt]}-{Stealth[length=3.5pt]},thick,themebluedraw},
+    dparr/.style={thick,accentvioletdraw}]
+
+    % Node 0 and Node 1 with clean inter-node gap (0.55..1.18)
+    \draw[nodebox] (-3.15,1.18) rectangle (3.15,2.78);
+    \node[anchor=north east,font=\tiny\bfseries,text=inkmuted] at (3.05,2.72) {Node 0 \normalfont(intra-node)};
+    \draw[nodebox] (-3.15,-1.05) rectangle (3.15,.52);
+    \node[anchor=north east,font=\tiny\bfseries,text=inkmuted] at (3.05,.46) {Node 1 \normalfont(intra-node)};
+
+    % GPUs in Node 0
+    \node[gpudp] (g0) at (-2.30,1.72) {GPU 0};
+    \node[gpu]   (g1) at (-.70,1.72) {GPU 1};
+    \node[gpudp] (g2) at (.70,1.72) {GPU 2};
+    \node[gpu]   (g3) at (2.30,1.72) {GPU 3};
+
+    % GPUs in Node 1
+    \node[gpudp] (g4) at (-2.30,-.45) {GPU 4};
+    \node[gpu]   (g5) at (-.70,-.45) {GPU 5};
+    \node[gpudp] (g6) at (.70,-.45) {GPU 6};
+    \node[gpu]   (g7) at (2.30,-.45) {GPU 7};
+
+    % TP pairs inside nodes
+    \draw[tparr] (g0.east)--(g1.west);
+    \draw[tparr] (g2.east)--(g3.west);
+    \draw[tparr] (g4.east)--(g5.west);
+    \draw[tparr] (g6.east)--(g7.west);
+    \node[font=\tiny\bfseries,text=themeblue] at (-1.50,2.24) {TP ($N_{tp}{=}2$)};
+    \node[font=\tiny\bfseries,text=themeblue] at (1.50,2.24) {TP ($N_{tp}{=}2$)};
+
+    % Clean DP bus in the inter-node gap connecting GPUs {0, 2, 4, 6} (zero overlaps)
+    \draw[dparr] (-2.30,.85) -- (.70,.85);
+    \draw[dparr,-{Stealth[length=3.2pt]}] (-2.30,.85) -- (g0.south);
+    \draw[dparr,-{Stealth[length=3.2pt]}] (.70,.85) -- (g2.south);
+    \draw[dparr,-{Stealth[length=3.2pt]}] (-2.30,.85) -- (g4.north);
+    \draw[dparr,-{Stealth[length=3.2pt]}] (.70,.85) -- (g6.north);
+    \node[font=\tiny\bfseries,text=accentviolet,fill=white,inner sep=2pt] at (-.80,.85) {DP group $\{0,2,4,6\}$};
+
+    % Right-side callout box explaining subgroups
+    \node[draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3.5pt,text width=4.05cm,align=left,inner sep=7pt,font=\scriptsize] at (5.65,.86) {%
+      \textbf{\textcolor{accentdark}{Subgroups reuse $N_{dp}$}}\\[4pt]
+      {\color{accentviolet}\textbf{DP groups}} ($N_{dp}{=}4$):\\
+      $\{0,2,4,6\}$ and $\{1,3,5,7\}$\\[5pt]
+      $\bullet$ \textbf{FSDP} ($N_{fsdp}\mid N_{dp}$): shards weights inside DP\\[3pt]
+      $\bullet$ \textbf{EP} ($N_{ep}\mid N_{dp}$): splits experts inside DP\\[5pt]
+    {\tiny\color{inkmuted}Setting $N_{fsdp}{=}4$ or $N_{ep}{=}4$ still uses 8 GPUs.}};
+  \end{tikzpicture}
+  \par\vspace{5pt}
+  \footnotesize Each rank has one coordinate per axis $(dp, tp, cp, pp)$. \\
+  \footnotesize A process group holds all ranks varying along one axis.
+\end{frame}
+
+\begin{frame}{Memory and global batch accounting}
+  \begin{columns}[t]
+    \begin{column}{0.53\linewidth}
+      \begin{block}{Parameters per rank ($N_{\text{rank}}$)}
+        {\small\abovedisplayskip=2pt\belowdisplayskip=4pt
+          \[
+            \begin{aligned}
+              \text{FSDP:}\quad N_{\text{rank}} &= \frac{N}{N_{tp}\,N_{pp}\,N_{fsdp}}\\[4pt]
+              \text{EP:}\quad N_{\text{rank}} &= \frac{N_{\text{shared}}+N_{\text{expert}}/N_{ep}}{N_{tp}\,N_{pp}}
+            \end{aligned}
+        \]}
+        {\footnotesize\color{inkmuted}$N_{cp}$ splits activations; $N_{dp}$ replicates.\par}
       \end{block}
     \end{column}
-    \begin{column}{.53\linewidth}
-      \begin{block}{Mixture of experts}
-        A router scores $E$ expert MLPs and selects top-$k$ for each token. Combine the selected outputs using routing weights.
+    \begin{column}{0.43\linewidth}
+      \begin{block}{Tokens per optimizer step}
+        {\small\abovedisplayskip=2pt\belowdisplayskip=4pt
+          \[
+            \text{tokens/step}=B\,T\,M\,N_{dp}
+        \]}
+        {\footnotesize
+          $B$: micro-batch sequences, $T$: length,\\
+          $M$: micro-batches / replica.\par
+          \vspace{3pt}
+        \color{inkmuted}Only $N_{dp}$ multiplies global batch; TP, CP, PP split it.\par}
       \end{block}
     \end{column}
   \end{columns}
-  \[
-    y(x)=\sum_{e\in\operatorname{top-}k(x)}p_e(x)\,\operatorname{MLP}_e(x)
-  \]
-  \small Total expert parameters grow with $E$; active expert work per token depends on $k$ and expert size. EP distributes expert weights across GPUs: tokens are dispatched to the GPUs owning their experts and outputs return (all-to-all).
-\end{frame}
-
-\begin{frame}{The device count factorizes across parallel groups}
-  \[
-    W=N_{dp}\times N_{tp}\times N_{cp}\times N_{pp}
-  \]
-  \par\vspace{-4pt}
-  {\centering\footnotesize $W$: world size (devices); $N_{dp},N_{tp},N_{cp},N_{pp}$: data, tensor, context and pipeline degrees\par}
-  \small
-  \begin{tabular}{lll}
-    \toprule
-    Dimension & Splits & Communication pattern \\
-    \midrule
-    data & independent micro-batches & gradient or shard collectives \\
-    tensor & hidden width and heads & frequent activation collectives \\
-    context & sequence positions & key-value exchange per layer \\
-    pipeline & layer depth & point-to-point activations \\
-    \bottomrule
-  \end{tabular}
-  \vfill
-  Each rank has one coordinate per dimension. A group for one dimension is the set of ranks that differ only in that coordinate.
-\end{frame}
-
-\begin{frame}{Subgroups reuse existing devices}
-  \begin{itemize}
-      \setlength{\itemsep}{9pt}
-    \item $N_{dp}$ counts the total data-parallel degree.
-    \item FSDP degree $N_{fsdp}$ divides $N_{dp}$: $N_{dp}/N_{fsdp}$ groups replicate state shards.
-    \item EP degree $N_{ep}$ can divide $N_{dp}$: each expert has $N_{dp}/N_{ep}$ replicas.
-    \item Shared and expert parameters use different synchronization groups.
-  \end{itemize}
-  \begin{block}{Eight-device example}
-    $N_{dp}=4$, $N_{tp}=2$, $N_{cp}=N_{pp}=1$. Setting $N_{ep}=4$ or $N_{fsdp}=4$ still uses eight devices.
-  \end{block}
-  \smallsource{Teaching layout: combined EP/FSDP requires separate expert shard-group definitions}
-\end{frame}
-
-\begin{frame}{Persistent state per rank follows the layout}
-  \small
-  \begin{center}
-    \begin{tabular}{@{}lll@{}}
-      \toprule
-      Degree & Devices & Parameters stored per rank \\
-      \midrule
-      data $N_{dp}$ & $\times N_{dp}$ & unchanged: full replicas \\
-      context $N_{cp}$ & $\times N_{cp}$ & unchanged: splits activations only \\
-      tensor $N_{tp}$ & $\times N_{tp}$ & divided by $N_{tp}$ \\
-      pipeline $N_{pp}$ & $\times N_{pp}$ & divided by $N_{pp}$ \\
-      FSDP $N_{fsdp}$ & none: divides $N_{dp}$ & divided by $N_{fsdp}$ \\
-      expert $N_{ep}$ & none: divides $N_{dp}$ & expert parameters divided by $N_{ep}$ \\
-      \bottomrule
-    \end{tabular}
-  \end{center}
-  \[
-    N_{\text{rank}}=\frac{N}{N_{tp}\,N_{pp}\,N_{fsdp}}\ \text{(FSDP)},
-    \qquad
-    N_{\text{rank}}=\frac{N_{\text{shared}}+N_{\text{expert}}/N_{ep}}{N_{tp}\,N_{pp}}\ \text{(EP)}
-  \]
-  \vfill
-  Both $N_{fsdp}$ and $N_{ep}$ divide $N_{dp}$; this course uses one or the other, since combining them needs explicit expert shard groups. Persistent bytes are $N_{\text{rank}}$ times the bytes per parameter for weights, gradients and optimizer state. Only data parallelism multiplies the batch: tokens per update $=B\,T\,M\,N_{dp}$, with $M$ micro-batches of $B$ sequences per replica.
-\end{frame}
-
-\begin{frame}{Map the chattiest group to the fastest fabric}
-  \begin{enumerate}
-      \setlength{\itemsep}{7pt}
-    \item Start by placing frequent TP collectives on a fast fabric.
-    \item Add context parallelism when token activations or attention exceed local memory.
-    \item Use pipeline parallelism when model depth spans nodes.
-    \item Replicate the resulting model group with data parallelism when batch and devices remain.
-  \end{enumerate}
-  \begin{alertblock}{Selection rule}
-    State the rank layout and measure exposed transfer time. Persistent state excludes activations, gathered weights, and communication buffers.
+  \vspace{2pt}
+  \begin{alertblock}{What counts in persistent memory}
+    \footnotesize Persistent bytes $\approx N_{\text{rank}} \times (\text{weights + grads + optimizer})$. Activations, gathered weights, and buffers sit on top; combining FSDP and EP needs separate expert shard groups.
   \end{alertblock}
 \end{frame}
 
-\begin{frame}{Four cases lead to different strategies}
-  \small
-  \begin{tabular}{p{.41\linewidth}p{.49\linewidth}}
-    \toprule
-    Binding constraint & First strategy to evaluate \\
-    \midrule
-    model fits, short context, more GPUs & DDP or FSDP replicas \\
-    one wide layer does not fit & tensor parallelism \\
-    weights fit, 128k-token examples do not & context parallelism plus checkpointing \\
-    model exceeds one node & pipeline across nodes, TP within node \\
-    \bottomrule
-  \end{tabular}
+\begin{frame}{How to pick a layout: a step-by-step playbook}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.92,transform shape,every node/.style={font=\scriptsize,align=center},
+      q/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum width=3.9cm,minimum height=.72cm,font=\scriptsize\bfseries,text=themeink},
+      act/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum width=4.6cm,minimum height=.72cm,font=\scriptsize,text=themeink},
+      warn/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum width=4.6cm,minimum height=.72cm,font=\scriptsize,text=themeink},
+    arr/.style={-{Stealth[length=4pt]},thick,themeink}]
+
+    % Step 1
+    \node[q] (q1) at (0,3.6) {1. Does the model fit on 1 GPU?};
+    \node[act] (a1) at (6.0,3.6) {\textbf{Use DDP}\\replicate across GPUs to scale batch};
+    \draw[arr] (q1.east) -- node[above=1pt,font=\tiny\bfseries,text=accentdark]{Yes} (a1.west);
+
+    % Step 2
+    \node[q] (q2) at (0,2.3) {2. Weights / optimizer state OOM?};
+    \node[act] (a2) at (6.0,2.3) {\textbf{Add FSDP} (or \textbf{EP} for MoE)\\shard persistent state across $N_{dp}$};
+    \draw[arr] (q1.south) -- node[left=2pt,font=\tiny\bfseries,text=signaldark]{No} (q2.north);
+    \draw[arr] (q2.east) -- node[above=1pt,font=\tiny\bfseries,text=accentdark]{Yes} (a2.west);
+
+    % Step 3
+    \node[q] (q3) at (0,1.0) {3. Activations or wide layers OOM?};
+    \node[act] (a3) at (6.0,1.0) {\textbf{Long context:} + \textbf{CP} (+ checkpointing)\\\textbf{Wide layers:} + \textbf{TP} (stay inside 1 node)};
+    \draw[arr] (q2.south) -- node[left=2pt,font=\tiny\bfseries,text=signaldark]{Still OOM} (q3.north);
+    \draw[arr] (q3.east) -- node[above=1pt,font=\tiny\bfseries,text=accentdark]{Yes} (a3.west);
+
+    % Step 4
+    \node[q] (q4) at (0,-.3) {4. Model exceeds 1 node?};
+    \node[warn] (a4) at (6.0,-.3) {\textbf{TP inside node + PP across nodes}\\fill remaining nodes with \textbf{DP / FSDP}};
+    \draw[arr] (q3.south) -- node[left=2pt,font=\tiny\bfseries,text=signaldark]{Exceeds node} (q4.north);
+    \draw[arr] (q4.east) -- node[above=1pt,font=\tiny\bfseries,text=signaldark]{Yes} (a4.west);
+  \end{tikzpicture}
+  \par\vspace{5pt}
+  \footnotesize Follow the cheapest axis that removes the binding constraint, then measure exposed communication and step time.
+\end{frame}
+
+\begin{frame}{Map the chattiest group to the fastest fabric}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.94,transform shape,every node/.style={font=\scriptsize,align=center},
+      tier/.style={rounded corners=4pt,thick},
+    item/.style={rounded corners=2.5pt,minimum width=4.55cm,minimum height=.66cm,align=left,text width=4.35cm,inner sep=4pt,font=\scriptsize}]
+
+    % Left: Fast Intra-Node Fabric
+    \draw[tier,draw=accentdarkdraw,fill=accentdarkbg!55] (-5.35,-.65) rectangle (-.20,2.85);
+    \node[font=\small\bfseries,text=accentdark] at (-2.78,2.52) {Intra-node fabric (NVLink)};
+    \node[font=\tiny,text=inkmuted] at (-2.78,2.20) {very high bandwidth, lowest latency};
+    \node[item,draw=themebluedraw,fill=white] at (-2.78,1.52) {\textbf{\textcolor{themeblue}{TP + SP}} \hfill {\tiny every layer, blocking}\\{\tiny frequent activation all-reduce / all-gather}};
+    \node[item,draw=accentvioletdraw,fill=white] at (-2.78,.68) {\textbf{\textcolor{accentviolet}{EP (MoE)}} \hfill {\tiny every MoE layer}\\{\tiny latency-sensitive all-to-all dispatch/combine}};
+    \node[item,draw=accentdarkdraw,fill=white] at (-2.78,-.16) {\textbf{\textcolor{accentdark}{CP}} \hfill {\tiny long-context attention}\\{\tiny ring KV exchange per layer}};
+
+    % Right: Slower Inter-Node Fabric
+    \draw[tier,draw=leafreddraw,fill=leafredbg!45] (.20,-.65) rectangle (5.35,2.85);
+    \node[font=\small\bfseries,text=signaldark] at (2.78,2.52) {Inter-node fabric (IB / Ethernet)};
+    \node[font=\tiny,text=inkmuted] at (2.78,2.20) {lower bandwidth, higher latency};
+    \node[item,draw=leafreddraw,fill=white] at (2.78,1.30) {\textbf{\textcolor{signaldark}{PP (stage boundaries)}} \hfill {\tiny point-to-point}\\{\tiny only boundary activations \& gradients cross}};
+    \node[item,draw=themebluedraw,fill=white] at (2.78,.15) {\textbf{\textcolor{themeblue}{DP / FSDP}} \hfill {\tiny overlapped with compute}\\{\tiny gradient sync \& weight gathers hide behind math}};
+
+    % Spectrum bar underneath
+    \draw[{Stealth[length=4pt]}-{Stealth[length=4pt]},very thick,themeink] (-4.9,-1.18)--(4.9,-1.18);
+    \node[anchor=west,font=\tiny\bfseries,text=accentdark] at (-4.9,-1.48) {chattiest / latency-sensitive};
+    \node[anchor=east,font=\tiny\bfseries,text=signaldark] at (4.9,-1.48) {most overlap-friendly};
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \footnotesize Never stretch TP across slow inter-node links when PP or DP can cross the network instead.
 \end{frame}
 
 \checkpoint{cluster design}
 {Design a layout for 32 GPUs arranged as four 8-GPU nodes. State the memory constraint, proposed $N_{dp},N_{tp},N_{cp},N_{pp}$, and which communication crosses node boundaries.}
 
 \begin{frame}{Cluster design: one possible answer}
-  \begin{itemize}
-      \setlength{\itemsep}{8pt}
-    \item \textbf{Assumed constraint:} the model's state and activations exceed one 8-GPU node but fit on two; contexts are short.
-    \item \textbf{Layout:} $N_{tp}=8$, $N_{pp}=2$, $N_{cp}=1$, $N_{dp}=2$, so $W=N_{dp}\times N_{tp}\times N_{cp}\times N_{pp}=2\times8\times1\times2=32$.
-    \item \textbf{Inside a node:} the frequent tensor-parallel activation collectives.
-    \item \textbf{Across nodes:} point-to-point pipeline activations and gradients between the two stages of a replica, and gradient synchronization between the two replicas.
-  \end{itemize}
-  \vfill
-  \small A different constraint gives a different layout: a model that fits on one GPU would use $N_{dp}=32$.
+  \centering
+  {\small Assumed constraint: model fits on 2 nodes (16 GPUs), short contexts $\implies N_{tp}{=}8,\; N_{pp}{=}2,\; N_{cp}{=}1,\; N_{dp}{=}2$.}\par
+  \vspace{5pt}
+  \begin{tikzpicture}[x=1cm,y=1cm,scale=.92,transform shape,every node/.style={font=\scriptsize,align=center},
+      nodebox/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3.5pt,minimum width=4.0cm,minimum height=1.18cm},
+      pparr/.style={{Stealth[length=4pt]}-{Stealth[length=4pt]},very thick,leafreddraw},
+    dparr/.style={{Stealth[length=4pt]}-{Stealth[length=4pt]},thick,dashed,accentvioletdraw}]
+
+    % Replica 0
+    \node[anchor=east,font=\scriptsize\bfseries,text=accentviolet] at (-4.35,1.45) {Replica 0};
+    \node[nodebox] (n0) at (-2.1,1.45) {\textbf{Node 0} (8 GPUs)\\Stage 0 $\cdot$ \textcolor{themeblue}{\textbf{TP = 8} (NVLink)}};
+    \node[nodebox] (n1) at (3.6,1.45) {\textbf{Node 1} (8 GPUs)\\Stage 1 $\cdot$ \textcolor{themeblue}{\textbf{TP = 8} (NVLink)}};
+
+    % Replica 1
+    \node[anchor=east,font=\scriptsize\bfseries,text=accentviolet] at (-4.35,-.65) {Replica 1};
+    \node[nodebox] (n2) at (-2.1,-.65) {\textbf{Node 2} (8 GPUs)\\Stage 0 $\cdot$ \textcolor{themeblue}{\textbf{TP = 8} (NVLink)}};
+    \node[nodebox] (n3) at (3.6,-.65) {\textbf{Node 3} (8 GPUs)\\Stage 1 $\cdot$ \textcolor{themeblue}{\textbf{TP = 8} (NVLink)}};
+
+    % PP across nodes
+    \draw[pparr] (n0.east) -- node[above=2pt,font=\tiny\bfseries,text=signaldark,align=center]{PP = 2\\[-1pt](P2P)} (n1.west);
+    \draw[pparr] (n2.east) -- node[below=2pt,font=\tiny\bfseries,text=signaldark,align=center]{PP = 2\\[-1pt](P2P)} (n3.west);
+
+    % DP across replicas
+    \draw[dparr] (n0.south) -- node[right=2pt,font=\tiny\bfseries,text=accentviolet]{DP = 2 (grad sync)} (n2.north);
+    \draw[dparr] (n1.south) -- node[right=2pt,font=\tiny\bfseries,text=accentviolet]{DP = 2 (grad sync)} (n3.north);
+  \end{tikzpicture}
+  \par\vspace{6pt}
+  \footnotesize
+  $W = 2 \times 8 \times 1 \times 2 = 32$ GPUs. Frequent \textbf{TP} collectives stay inside each 8-GPU node; only \textbf{PP} boundary transfers and \textbf{DP} gradient sync cross the inter-node network. (If the model fit on 1 GPU, $N_{dp}{=}32$ would win.)
+\end{frame}
+
+\begin{frame}{Explore a complete parallelism layout}
+  \begin{block}{Parallelism composer}
+    \href{https://brain-bzh.github.io/llm-course/demos/parallelism-composer.html}{\textbf{Open the parallelism composer} $\nearrow$}
+  \end{block}
+  \begin{enumerate}
+    \item Choose model, devices and network topology; map TP, CP, PP and DP groups.
+    \item For a sparse model, add EP and inspect the expert placement and all-to-all estimate.
+    \item Compare memory, exposed communication and step-time estimates; change one choice and explain the result.
+  \end{enumerate}
+  \small The composer is an analytical teaching model. Combined EP/FSDP layouts are not modeled.
 \end{frame}
 
 \takeaways
@@ -374,6 +613,7 @@
 {Pipeline parallelism shards depth, while micro-batches trade bubble size against memory and kernel efficiency.}
 {Expert parallelism routes tokens through distributed MLPs using dispatch and return communication.}
 {Count independent axes once and test placement against measured memory and communication.}
+
 \begin{frame}{Parallelism at a glance}
   \footnotesize
   \setlength{\tabcolsep}{3pt}
@@ -395,40 +635,28 @@
   \smallsource{Adapted from the \href{https://huggingface.co/spaces/nanotron/ultrascale-playbook}{Ultra-Scale Playbook} and the course parallelism composer}
 \end{frame}
 
-\begin{frame}{Explore a complete parallelism layout}
-  \begin{block}{Parallelism composer}
-    \href{https://brain-bzh.github.io/llm-course/demos/parallelism-composer.html}{\textbf{Open the parallelism composer} $\nearrow$}
-  \end{block}
-  \begin{enumerate}
-    \item Choose model, devices and network topology; map TP, CP, PP and DP groups.
-    \item For a sparse model, add EP and inspect the expert placement and all-to-all estimate.
-    \item Compare memory, exposed communication and step-time estimates; change one choice and explain the result.
-  \end{enumerate}
-  \small The composer is an analytical teaching model. Combined EP/FSDP layouts are not modeled.
-\end{frame}
-
 \appendix
 \section{Optional depth}
 
 \begin{frame}{Balance causal work by pairing early and late chunks}
   \small Split a sequence into eight equal chunks; count valid causal attention tiles per query chunk as $1,2,\ldots,8$.
   \begin{center}
-  \begin{tikzpicture}[every node/.style={font=\scriptsize,align=center},
-      bar/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.3cm,minimum height=.66cm},
+    \begin{tikzpicture}[every node/.style={font=\scriptsize,align=center},
+        bar/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.3cm,minimum height=.66cm},
       paired/.style={draw=accentdarkdraw,fill=accentdarkbg,minimum width=1.3cm,minimum height=.66cm}]
-    \node[anchor=east,font=\scriptsize\bfseries] at (0,3.95) {paired sequence};
-    \foreach \i/\col in {0/themenavy,1/accentdark,2/accentviolet,3/signaldark,4/signaldark,5/accentviolet,6/accentdark,7/themenavy}{
-      \fill[\col,draw=\col] (.3+\i*.91,3.65) rectangle (.3+\i*.91+.85,4.25);
+      \node[anchor=east,font=\scriptsize\bfseries] at (0,3.95) {paired sequence};
+      \foreach \i/\col in {0/themenavy,1/accentdark,2/accentviolet,3/signaldark,4/signaldark,5/accentviolet,6/accentdark,7/themenavy}{
+        \fill[\col,draw=\col] (.3+\i*.91,3.65) rectangle (.3+\i*.91+.85,4.25);
       \node[font=\scriptsize,text=white] at (.725+\i*.91,3.95) {\i}; }
-    \node[font=\small\bfseries] at (1.05,2.9) {GPU 0}; \node[font=\small\bfseries] at (2.9,2.9) {GPU 1};
-    \node[font=\small\bfseries] at (4.75,2.9) {GPU 2}; \node[font=\small\bfseries] at (6.6,2.9) {GPU 3};
-    \node[anchor=east,font=\small\bfseries] at (0,2.15) {contiguous};
-    \foreach \x/\chunks/\work in {1.05/{0, 1}/3,2.9/{2, 3}/7,4.75/{4, 5}/11,6.6/{6, 7}/15}{
+      \node[font=\small\bfseries] at (1.05,2.9) {GPU 0}; \node[font=\small\bfseries] at (2.9,2.9) {GPU 1};
+      \node[font=\small\bfseries] at (4.75,2.9) {GPU 2}; \node[font=\small\bfseries] at (6.6,2.9) {GPU 3};
+      \node[anchor=east,font=\small\bfseries] at (0,2.15) {contiguous};
+      \foreach \x/\chunks/\work in {1.05/{0, 1}/3,2.9/{2, 3}/7,4.75/{4, 5}/11,6.6/{6, 7}/15}{
       \node[bar] at (\x,2.15) {\chunks}; \node[font=\scriptsize] at (\x,1.55) {\work\ tiles}; }
-    \node[anchor=east,font=\small\bfseries,text=accentdark] at (0,.65) {paired};
-    \foreach \x/\chunks in {1.05/{0, 7},2.9/{1, 6},4.75/{2, 5},6.6/{3, 4}}{
+      \node[anchor=east,font=\small\bfseries,text=accentdark] at (0,.65) {paired};
+      \foreach \x/\chunks in {1.05/{0, 7},2.9/{1, 6},4.75/{2, 5},6.6/{3, 4}}{
       \node[paired] at (\x,.65) {\chunks}; \node[font=\scriptsize] at (\x,.05) {9 tiles}; }
-  \end{tikzpicture}
+    \end{tikzpicture}
   \end{center}
   \footnotesize Tile count includes each diagonal tile once. Pairing balances useful work but adds layout/scheduling considerations.
 \end{frame}
@@ -463,12 +691,12 @@
 
 \begin{frame}{PP communication: activation and gradient at each boundary}
   \begin{center}
-  \begin{tikzpicture}[every node/.style={font=\small,align=center},
-    stage/.style={draw=themebluedraw,fill=themebluebg,minimum width=2.3cm,minimum height=.9cm}]
-    \node[stage] (a) at (0,0) {stage $s$}; \node[stage] (b) at (5,0) {stage $s+1$};
-    \draw[-{Stealth[length=4pt]},very thick,accentvioletdraw] (a.20)--node[above,font=\scriptsize]{forward activation}(b.160);
-    \draw[-{Stealth[length=4pt]},very thick,accentvioletdraw] (b.200)--node[below,font=\scriptsize]{backward gradient}(a.340);
-  \end{tikzpicture}
+    \begin{tikzpicture}[every node/.style={font=\small,align=center},
+      stage/.style={draw=themebluedraw,fill=themebluebg,minimum width=2.3cm,minimum height=.9cm}]
+      \node[stage] (a) at (0,0) {stage $s$}; \node[stage] (b) at (5,0) {stage $s+1$};
+      \draw[-{Stealth[length=4pt]},very thick,accentvioletdraw] (a.20)--node[above,font=\scriptsize]{forward activation}(b.160);
+      \draw[-{Stealth[length=4pt]},very thick,accentvioletdraw] (b.200)--node[below,font=\scriptsize]{backward gradient}(a.340);
+    \end{tikzpicture}
   \end{center}
   \small For boundary shape $B\times T\times d$ ($B$: micro-batch size) and $b$ bytes/element: one forward activation and one backward gradient per micro-batch, approximately $2BTdb$ bytes sent across the boundary.
   \begin{alertblock}{Cost depends on placement}
@@ -479,8 +707,8 @@
 \begin{frame}{Top-1 example: route tokens to expert MLPs}
   \centering
   \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize,align=center},
-    src/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.9cm,minimum height=.75cm},
-    expert/.style={draw=themenavy,fill=themenavy!12,minimum width=2.1cm,minimum height=.85cm},
+      src/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.9cm,minimum height=.75cm},
+      expert/.style={draw=themenavy,fill=themenavy!12,minimum width=2.1cm,minimum height=.85cm},
     net/.style={-{Stealth[length=4pt]},very thick,draw=accentvioletdraw}]
     \node[src] (s0) at (-3.5,1.5) {GPU 0 tokens\\$a,b$};
     \node[src] (s1) at (-3.5,-.3) {GPU 1 tokens\\$c,d$};
@@ -498,17 +726,17 @@
 
 \begin{frame}{EP uses all-to-all to dispatch and combine}
   \begin{center}
-  \begin{tikzpicture}[scale=.9,transform shape,every node/.style={font=\scriptsize,align=center},
-    local/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.8cm,minimum height=.8cm},
-    comm/.style={draw=accentvioletdraw,fill=accentvioletbg,minimum width=1.9cm,minimum height=.8cm},
-    arrow/.style={-{Stealth[length=4pt]},thick}]
-    \node[local] (route) at (0,0) {router\\pack tokens};
-    \node[comm] (dispatch) at (2.45,0) {all-to-all\\dispatch};
-    \node[local] (expert) at (4.9,0) {local\\expert MLPs};
-    \node[comm] (combine) at (7.35,0) {all-to-all\\return outputs};
-    \node[local] (out) at (9.8,0) {weighted sum\\restore order};
-    \draw[arrow] (route)--(dispatch); \draw[arrow] (dispatch)--(expert); \draw[arrow] (expert)--(combine); \draw[arrow] (combine)--(out);
-  \end{tikzpicture}
+    \begin{tikzpicture}[scale=.9,transform shape,every node/.style={font=\scriptsize,align=center},
+        local/.style={draw=themebluedraw,fill=themebluebg,minimum width=1.8cm,minimum height=.8cm},
+        comm/.style={draw=accentvioletdraw,fill=accentvioletbg,minimum width=1.9cm,minimum height=.8cm},
+      arrow/.style={-{Stealth[length=4pt]},thick}]
+      \node[local] (route) at (0,0) {router\\pack tokens};
+      \node[comm] (dispatch) at (2.45,0) {all-to-all\\dispatch};
+      \node[local] (expert) at (4.9,0) {local\\expert MLPs};
+      \node[comm] (combine) at (7.35,0) {all-to-all\\return outputs};
+      \node[local] (out) at (9.8,0) {weighted sum\\restore order};
+      \draw[arrow] (route)--(dispatch); \draw[arrow] (dispatch)--(expert); \draw[arrow] (expert)--(combine); \draw[arrow] (combine)--(out);
+    \end{tikzpicture}
   \end{center}
   \begin{block}{Why all-to-all?}
     Every source rank can send different token groups to every expert rank. Backward reverses the data movement and propagates gradients through selected experts and routing weights.

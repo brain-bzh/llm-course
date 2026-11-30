@@ -1,6 +1,6 @@
-# Module 8 Lab — Context, Pipeline, and Expert Parallelism
+# Module 8 Lab — More Axes of Parallelism
 
-This lab accompanies [Module 8: Context, pipeline, and expert parallelism](../modules/08-context-pipeline.md).
+This lab accompanies [Module 8: More Axes of Parallelism](../modules/08-context-pipeline.md).
 
 !!! tip "Practical Lab & Simulator Resources"
     To explore multidimensional and pipeline parallelism concepts:

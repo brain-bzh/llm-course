@@ -185,28 +185,28 @@
         inner sep=1pt,rounded corners=2pt,draw=panelborder,fill=panelbg,text=inkmuted},
       rmboxon/.style={rmbox,draw=signal,very thick,fill=themenavy,text=white,font=\scriptsize\bfseries}]
       \ifnum#1<5\relax
-        \node[rmstageon,minimum width=3.86cm] at (1.47,.72) {Build};
+      \node[rmstageon,minimum width=3.86cm] at (1.47,.72) {Build};
       \else
-        \node[rmstage,minimum width=3.86cm] at (1.47,.72) {Build};
+      \node[rmstage,minimum width=3.86cm] at (1.47,.72) {Build};
       \fi
       \ifnum#1>4\relax\ifnum#1<9\relax
-          \node[rmstageon,minimum width=3.86cm] at (5.61,.72) {Scale};
-        \else
-          \node[rmstage,minimum width=3.86cm] at (5.61,.72) {Scale};
+      \node[rmstageon,minimum width=3.86cm] at (5.61,.72) {Scale};
+      \else
+      \node[rmstage,minimum width=3.86cm] at (5.61,.72) {Scale};
       \fi\else
-        \node[rmstage,minimum width=3.86cm] at (5.61,.72) {Scale};
+      \node[rmstage,minimum width=3.86cm] at (5.61,.72) {Scale};
       \fi
       \ifnum#1>8\relax
-        \node[rmstageon,minimum width=2.88cm] at (9.26,.72) {Inference};
+      \node[rmstageon,minimum width=2.88cm] at (9.26,.72) {Inference};
       \else
-        \node[rmstage,minimum width=2.88cm] at (9.26,.72) {Inference};
+      \node[rmstage,minimum width=2.88cm] at (9.26,.72) {Inference};
       \fi
       \foreach \rmnum/\rmlabel/\rmx in {1/GPT/0,2/Loop/.98,3/Data/1.96,4/1 GPU/2.94,
-      5/DDP/4.14,6/FSDP/5.12,7/TP/6.10,8/{CP/PP}/7.08,9/KV/8.28,10/Serve/9.26,11/ML4/10.24}{%
+      5/DDP/4.14,6/FSDP/5.12,7/TP/6.10,8/{CEP}/7.08,9/KV/8.28,10/Serve/9.26,11/ML4/10.24}{%
         \ifnum\rmnum=#1\relax
-          \node[rmboxon] at (\rmx,0) {M\rmnum\\\rmlabel};
+        \node[rmboxon] at (\rmx,0) {M\rmnum\\\rmlabel};
         \else
-          \node[rmbox] at (\rmx,0) {M\rmnum\\\rmlabel};
+        \node[rmbox] at (\rmx,0) {M\rmnum\\\rmlabel};
         \fi
       }
     \end{tikzpicture}

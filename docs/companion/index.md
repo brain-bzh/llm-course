@@ -114,7 +114,7 @@ behind, reach the minimum evidence first; extensions are optional.
 | 14 | 5 | Data parallelism by hand: broadcast and gradient all-reduce | One process on the global batch | [Distributed data parallelism](05-ddp.md) |
 | 19 | 6 | Sharded AdamW: reduce-scatter, update, all-gather | `torch.optim.AdamW`; FSDP2 lifecycle | [FSDP and ZeRO](06-fsdp.md) |
 | 21 | 6–7 | Column/row parallel layers and their autograd collectives | Dense MLP on two ranks; resharded checkpoint | [Tensor parallelism](07-tensor-parallelism.md) |
-| 23 | 8 | A multidimensional rank layout | Device count, groups, bubble and state estimates | [Context, pipeline & expert parallelism](08-context-pipeline.md) |
+| 23 | 8 | A multidimensional rank layout | Device count, groups, bubble and state estimates | [More Axes of Parallelism](08-context-pipeline.md) |
 | 26 | 9 | KV-cached attention and generation | Uncached logits and greedy tokens | [KV-cached decoding](09-kv-cache.md) |
 | 28 | 10 | (demonstration) | Simulated and, if available, live engine | [Serving systems](10-serving.md) |
 

@@ -116,7 +116,7 @@ reference within the expected numerical tolerance.
 
 [Open the module page →](07-tensor-parallelism.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/07-tensor-parallelism.pdf){ target="_blank" }
 
-## 8. Context, pipeline, and expert parallelism
+## 8. More Axes of Parallelism
 
 **Understand:** ring attention with online softmax, AFAB vs 1F1B pipeline schedules,
 expert routing and All-to-All communication, multidimensional composition ($W = N_{dp} \times N_{tp} \times N_{cp} \times N_{pp}$),

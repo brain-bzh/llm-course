@@ -35,7 +35,7 @@ lectures/
 ├── 05-ddp/                     # Module 5: Distributed data parallelism
 ├── 06-fsdp/                    # Module 6: FSDP and ZeRO
 ├── 07-tensor-parallelism/      # Module 7: Tensor parallelism
-├── 08-context-pipeline/        # Module 8: Context, pipeline & expert parallelism
+├── 08-context-pipeline/        # Module 8: More Axes of Parallelism
 ├── 09-kv-cache/                # Module 9: KV-cached decoding
 ├── 10-serving/                 # Module 10: Serving systems
 ├── 11-frontier-architectures/  # Module 11: Frontier architectures
