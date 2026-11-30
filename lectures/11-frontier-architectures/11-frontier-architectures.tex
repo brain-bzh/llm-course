@@ -2,43 +2,35 @@
 \input{../common/preamble.tex}
 
 \title[TASLLM -- Module 11]{Module 11: Frontier Architectures\\[4pt]
-\normalsize\itshape Reading Mistral Large 4 and GLM-5.3-Flash from their configs}
+\normalsize\itshape Two bottlenecks, two real 2026 configs}
 \date{\today}
 
-% Timing for a 75-minute session:
-%   10 min  where the cost goes at a million tokens
-%   15 min  four mechanisms: NoPE MLA, DSA, KDA, mHC
-%   17 min  case study: Mistral Large 4
-%   18 min  case study: GLM-5.2 -> GLM-5.3-Flash
-%   15 min  exercise: read an unknown config
-
-% Layer-pattern strips, generated from the published config.json files.
+% 2-row layer-pattern strip from published config.json files (Mistral Large 4 & GLM-5.3-Flash)
 \newcommand{\layertile}[4]{% x-index, y, fill, draw
-  \filldraw[fill=#3,draw=#4,line width=.3pt] (2.15+#1*.118,#2) rectangle ++(.09,.42);}
+  \filldraw[fill=#3,draw=#4,line width=.35pt] (2.25+#1*.122,#2) rectangle ++(.095,.48);}
 \newcommand{\indexdot}[2]{% x-index, y
-  \fill[themeink] (2.15+#1*.118+.045,#2-.1) circle (.026);}
+  \fill[themeink] (2.25+#1*.122+.0475,#2-.12) circle (.03);}
 \newcommand{\layerpatterns}{%
   \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize}]
-    % GLM-5.2: 78 MLA+DSA layers, indexer in 21
-    \node[anchor=east,font=\scriptsize\bfseries] at (2.05,2.0) {GLM-5.2};
-    \foreach \i in {0,...,77}{\layertile{\i}{1.8}{leafredbg}{leafreddraw}}
-    \foreach \i in {0,1,2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74}{\indexdot{\i}{1.8}}
-    % Mistral Large 4: 72 MLA+DSA layers, indexer in 44, 9 layers read layer 35's KV
-    \node[anchor=east,font=\scriptsize\bfseries] at (2.05,1.1) {Mistral Large 4};
-    \foreach \i in {0,...,71}{\layertile{\i}{.9}{leafredbg}{leafreddraw}}
+    % Mistral Large 4: 72 MLA+DSA layers, 44 own indexer, 9 late NoPE read layer 35
+    \node[anchor=east,font=\small\bfseries] at (2.12,1.38) {Mistral Large 4};
+    \node[anchor=east,font=\scriptsize,text=inkmuted] at (2.12,1.08) {72 layers};
+    \foreach \i in {0,...,71}{\layertile{\i}{.98}{leafredbg}{leafreddraw}}
     \foreach \i in {39,43,47,51,55,59,63,67,71}{%
-      \filldraw[fill=white,draw=leafreddraw,densely dashed,line width=.4pt] (2.15+\i*.118,.9) rectangle ++(.09,.42);}
-    \foreach \i in {0,...,16,19,20,23,24,27,28,31,32,35,36,39,40,43,44,47,48,51,52,55,56,59,60,63,64,67,68,71}{\indexdot{\i}{.9}}
-    % GLM-5.3-Flash: 34 KDA + 11 MLA+DSA
-    \node[anchor=east,font=\scriptsize\bfseries] at (2.05,.2) {GLM-5.3-Flash};
+      \filldraw[fill=white,draw=leafreddraw,densely dashed,line width=.45pt] (2.25+\i*.122,.98) rectangle ++(.095,.48);}
+    \foreach \i in {0,...,16,19,20,23,24,27,28,31,32,35,36,39,40,43,44,47,48,51,52,55,56,59,60,63,64,67,68,71}{\indexdot{\i}{.98}}
+    \node[font=\tiny\bfseries,text=themeink] at (2.25+35*.122+.0475,1.62) {L35};
+    % GLM-5.3-Flash: 34 KDA + 11 MLA+DSA (KKKD)
+    \node[anchor=east,font=\small\bfseries] at (2.12,.38) {GLM-5.3-Flash};
+    \node[anchor=east,font=\scriptsize,text=inkmuted] at (2.12,.08) {45 layers};
     \foreach \i in {0,...,44}{\layertile{\i}{0}{accentdarkbg}{accentdarkdraw}}
     \foreach \i in {3,7,...,43}{\layertile{\i}{0}{leafredbg}{leafreddraw}\indexdot{\i}{0}}
-    % legend
+    % Legend
     \begin{scope}[yshift=-.75cm]
-      \filldraw[fill=leafredbg,draw=leafreddraw] (0,0) rectangle ++(.12,.3); \node[anchor=west] at (.18,.15) {MLA + DSA};
-      \filldraw[fill=accentdarkbg,draw=accentdarkdraw] (2.3,0) rectangle ++(.12,.3); \node[anchor=west] at (2.48,.15) {KDA};
-      \filldraw[fill=white,draw=leafreddraw,densely dashed] (3.6,0) rectangle ++(.12,.3); \node[anchor=west] at (3.78,.15) {reads layer 35's KV};
-      \fill[themeink] (6.75,.15) circle (.04); \node[anchor=west] at (6.85,.15) {owns an indexer};
+      \filldraw[fill=leafredbg,draw=leafreddraw] (.2,0) rectangle ++(.14,.30); \node[anchor=west] at (.42,.15) {MLA + DSA};
+      \filldraw[fill=accentdarkbg,draw=accentdarkdraw] (2.5,0) rectangle ++(.14,.30); \node[anchor=west] at (2.72,.15) {KDA (recurrent)};
+      \filldraw[fill=white,draw=leafreddraw,densely dashed] (5.3,0) rectangle ++(.14,.30); \node[anchor=west] at (5.52,.15) {reuses L35 KV};
+      \fill[themeink] (8.05,.15) circle (.045); \node[anchor=west] at (8.18,.15) {owns indexer};
     \end{scope}
   \end{tikzpicture}}
 
@@ -49,502 +41,476 @@
   \tableofcontents
   \vfill
   \begin{block}{Guiding question}
-    Each line of a frontier model's config removes one cost we have measured in this course. Which cost, and what does it add instead?
+    At a million tokens, attention hits two walls---one in \textbf{training} and one in \textbf{inference}. How do two real 2026 configs attack them, and what breaks next?
   \end{block}
 \end{frame}
 
 \begin{frame}{Where we are}
   \courseroadmap{11}
   \vspace{10pt}
-  \textbf{\textcolor{accentdark}{So far:}} the cost models of one Transformer: FLOPs and bytes (M4), communication (M5--M8), cached bytes per token (M9), scheduling (M10).\par
-  \vspace{10pt}
-  \textbf{\textcolor{signaldark}{Today:}} use them to read two 2026 open-weight models with 1M-token context windows.
-  \vfill
-  \begin{center}
-    \small
-    \begin{tabular}{@{}lll@{}}
-      \toprule
-      Model & Released & Total / active \\
-      \midrule
-      Mistral Large 4 & Oct.\ 2026 & 1T / 52B \\
-      GLM-5.3-Flash & Aug.\ 2026 & 320B / 18B \\
-      \bottomrule
-    \end{tabular}
-  \end{center}
+  \textbf{\textcolor{accentdark}{So far:}} GPU roofline (M4), distributed scaling (M5--M8), KV cache \& MLA (M9).\par
+  \vspace{8pt}
+  \textbf{\textcolor{signaldark}{Today:}} inspect two real 1M-context models through \textbf{one training bottleneck} and \textbf{one inference bottleneck}.\par
+  \vspace{8pt}
+  \textbf{\textcolor{inkmuted}{Next:}} serving schedulers and batching (M10).
 \end{frame}
 
 \learninggoals
-{Read an MoE/MLA \texttt{config.json}: parameters, layer pattern, cached bytes per token.}
-{Explain what DeepSeek Sparse Attention removes, and the scan it keeps.}
-{Compare a growing KV cache with a fixed recurrent state, and find the crossover.}
-{Name, for each design choice, the cost it reduces and the cost it adds.}
+{See why MoE makes $\mathcal{O}(T^2)$ attention dominate training---and why MLA alone doesn't fix it.}
+{Contrast \textbf{DSA} (sparse top-$k$) and \textbf{KDA} (chunked recurrence) on the training wall.}
+{Compute KV cache, decode traffic, fixed state, and the crossover from a real \texttt{config.json}.}
+{Spot the \textbf{next bottleneck} each fix creates: indexer scan vs.\ fixed-state floor.}
 
-% ---------------------------------------------------------------- 10 min
-\section{Where the cost goes at a million tokens}
+% ----------------------------------------------------------------
+\section{Two real configs, two walls}
 
-\begin{frame}{One decode step, one request}
-  \small
-  Bytes read for one new token at cached length $T$:
-  \[
-    \underbrace{\frac{\text{active weights}}{B_{\text{eff}}}}_{\text{shared by the batch}}
-    \;+\;
-    \underbrace{L_{\text{attn}}\,T\,e\,b}_{\text{KV cache}}
-    \;+\;
-    \underbrace{\text{state}}_{\text{fixed}}
-  \]
-  \begin{itemize}
-      \setlength{\itemsep}{4pt}
-    \item Batching amortizes the weights, and only partly with MoE: different tokens select different experts.
-    \item The cache and the state belong to \textbf{one} request.
-    \item Prefill: dense causal attention costs $\mathcal{O}(T^2)$ per layer.
-  \end{itemize}
-  \begin{alertblock}{At the full window, $T=2^{20}$}
-    \small A 7B-scale GQA model (32 layers, 8 KV heads of width 128, BF16) caches 128 KiB per token: \textbf{128 GiB for one request}.
-  \end{alertblock}
-\end{frame}
-
-\begin{frame}{Two routes, read from the configs}
+\begin{frame}{Two 2026 models, read from their layer patterns}
   \centering
   \layerpatterns
-  \par\vspace{8pt}
-  \raggedright\small
-  \begin{enumerate}
-      \setlength{\itemsep}{3pt}
-    \item \textbf{Make every attention layer cheaper:} store a latent, attend to a selected subset, share what can be shared.
-    \item \textbf{Replace most attention with recurrence:} keep a few sparse attention layers for exact retrieval.
-  \end{enumerate}
+  \par\vspace{12pt}
+  \small\raggedright
+  \begin{itemize}
+      \setlength{\itemsep}{6pt}
+    \item \textbf{Mistral Large 4} (1T / 52B active): sparse attention in \textbf{every} layer, plus indexer and KV sharing.
+    \item \textbf{GLM-5.3-Flash} (320B / 18B active): \textbf{3:1 hybrid}---three recurrent KDA layers per sparse attention layer.
+  \end{itemize}
+  \smallsource{Published Hugging Face \texttt{config.json} files ($2^{20}$ context window)}
 \end{frame}
 
-% ---------------------------------------------------------------- 15 min
-\section{Four mechanisms}
-
-\begin{frame}{MLA, with and without RoPE}
-  \small
-  Module 9: cache one latent $c_t\in\mathbb{R}^{d_c}$ per token and layer, plus a shared positional key of width $d_R$.
-  \par\vspace{8pt}
+\begin{frame}{The key numbers in \texttt{config.json}}
   \centering
-  \begin{tabular}{@{}lccc@{}}
+  \small
+  \begin{tabular}{@{}lll@{}}
     \toprule
-    & $d_c$ & $d_R$ & cached elements \\
+    Field & Mistral Large 4 & GLM-5.3-Flash \\
     \midrule
-    Mistral Large 4, RoPE layers & 512 & 64 & 576 \\
-    Mistral Large 4, NoPE (1 in 4) & 512 & 0 & 512 \\
-    GLM-5.3-Flash, all MLA layers & 512 & 0 & 512 \\
+    Total / active params & 1T / 52B & 320B / 18B \\
+    Hidden size, layers & 6144, 72 & 4096, 45 \\
+    MLA ($d_c$ / $d_R$) & 512 / 64 (1 in 4 NoPE) & 512 / 0 (all NoPE) \\
+    Indexer ($k=2048$) & 44 own, 28 shared & 11 own, pooled $\times 4$ \\
+    Extra state / sharing & 9 layers read L35 KV & 34 KDA ($64\times128^2$) \\
     \bottomrule
   \end{tabular}
-  \par\vspace{8pt}
+  \vfill
   \raggedright
-  \begin{itemize}
-      \setlength{\itemsep}{4pt}
-    \item \textbf{NoPE:} no rotary position at all. Position must come from elsewhere: other RoPE layers, or recurrent layers that read tokens in order.
-    \item No RoPE frequencies to extrapolate to $2^{20}$ positions.
-    \item Mistral's RoPE layers use YaRN scaling with a learned factor per frequency (``LeRoPE'').
-  \end{itemize}
+  Why do half these keys not exist in GPT-2? Because at $T = 2^{20}$, standard attention hits two walls.
 \end{frame}
 
-\begin{frame}{DeepSeek Sparse Attention: scan cheaply, attend to $k$}
+\begin{frame}{MoE solved the MLP---leaving two attention walls}
+  \begin{columns}[t]
+    \begin{column}{0.48\linewidth}
+      \begin{alertblock}{1.\ Training wall (compute · M4, M8)}
+        \small
+        Active MoE MLP FLOPs are small and fixed in $T$.\par\vspace{6pt}
+        Dense attention grows as $\mathcal{O}(T^2)$:
+        \begin{itemize}
+            \setlength{\itemsep}{3pt}
+          \item overtakes MLP at \textbf{$\sim$55k};
+          \item hits \textbf{19$\times$ MLP} at 1M.
+        \end{itemize}
+      \end{alertblock}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{block}{2.\ Inference wall (memory · M9)}
+        \small
+        Decode reads per request:
+        \[
+          \frac{\text{weights}}{B_{\text{eff}}}
+          + \underbrace{L_{\text{attn}}\,T\,e\,b}_{\text{KV cache}}
+          + \underbrace{\text{state}}_{\text{fixed}}
+        \]
+        KV cache belongs to \textbf{one} request: 7B GQA-8 needs \textbf{128 GiB} at 1M.
+      \end{block}
+    \end{column}
+  \end{columns}
+  \vfill
+  \centering\small Every unfamiliar key in \texttt{config.json} attacks one of these two walls.
+\end{frame}
+
+% ----------------------------------------------------------------
+\section{Bottleneck 1 (Training): \texorpdfstring{$\mathcal{O}(T^2)$}{O(T\string^2)} attention}
+
+\begin{frame}{Dense attention overtakes a sparse MoE MLP around 55k}
   \centering
-  \begin{tikzpicture}[scale=.9,transform shape,every node/.style={font=\scriptsize,align=center},
-    box/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2pt,minimum height=.8cm,minimum width=1.9cm},
-    cheap/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum height=.8cm,minimum width=1.9cm},
+  \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize}]
+    \fill[panelbg,rounded corners=5pt] (-1.05,-.85) rectangle (8.3,4.2);
+    % Grid: x in [0, 7.6] maps 4k..1M; y in [0, 3.8] maps 0.03..40 GFLOPs
+    \foreach \y/\yl in {0.63/0.1, 1.84/1, 3.05/10}{
+      \draw[panelborder,densely dashed] (0,\y)--(7.6,\y);
+      \node[anchor=east,font=\scriptsize,text=inkmuted] at (-.1,\y) {\yl};
+    }
+    \foreach \x/\xl in {0/4k, 1.9/16k, 3.8/64k, 5.7/256k, 7.6/1M}{
+      \draw[panelborder,densely dashed] (\x,0)--(\x,3.8);
+      \node[anchor=north,font=\scriptsize,text=inkmuted] at (\x,-.08) {\xl};
+    }
+    \draw[->,thick,inkmuted] (0,0)--(7.75,0);
+    \draw[->,thick,inkmuted] (0,0)--(0,3.92);
+    \node[font=\scriptsize,text=inkmuted] at (3.8,-.60) {Context length $T$ (log scale)};
+    \node[font=\scriptsize,text=inkmuted,rotate=90] at (-.75,1.9) {GFLOPs / token / layer};
+    % Active MoE MLP = 1.13 G -> y = 1.91
+    \draw[thick,densely dashed,inkmuted] (0,1.91)--(7.6,1.91);
+    \node[anchor=south west,font=\scriptsize,text=inkmuted] at (.1,1.95) {Active MoE MLP (1.1 G)};
+    % Dense causal attention
+    \draw[line width=1.6pt,leafred] (0,0.54)--(7.6,3.45);
+    % DSA
+    \draw[line width=1.6pt,themenavy] plot[smooth] coordinates {(0,0.60) (1.9,0.73) (3.8,1.11) (5.7,1.68) (7.6,2.37)};
+    % KDA
+    \draw[line width=1.6pt,themeteal] (0,0.32)--(7.6,0.32);
+    % Crossover dot at x = 3.56
+    \filldraw[fill=leafred,draw=white,thick] (3.56,1.91) circle (3pt);
+    \node[anchor=north,font=\scriptsize\bfseries,text=signaldark] at (3.92,1.76) {$\sim$55k crossover};
+    % Clean end labels
+    \node[anchor=south east,font=\scriptsize\bfseries,text=signaldark] at (7.55,3.48) {Dense attention (19$\times$ MLP)};
+    \node[anchor=north east,font=\scriptsize\bfseries,text=themenavy] at (7.55,1.42) {DSA (2.7 G, FP8)};
+    \node[anchor=south east,font=\scriptsize\bfseries,text=accentdark] at (7.55,0.38) {KDA · chunked $\mathcal{O}(1)$/tok};
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \small Forward FLOPs/token/layer for Mistral Large 4 shapes ($d=6144$, 5 active experts).
+\end{frame}
+
+\begin{frame}{Why MLA fixes decode, not training}
+  \begin{columns}[t]
+    \begin{column}{0.48\linewidth}
+      \begin{block}{Decode (bandwidth-bound)}
+        \small
+        Absorb $W^{UK}$ into $Q$.\par\vspace{6pt}
+        Stream only latent $c_t$ ($d_c=512$) from HBM.\par\vspace{6pt}
+        \textbf{Wins:} big KV-cache reduction.
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\linewidth}
+      \begin{alertblock}{Training (compute-bound)}
+        \small
+        Absorbing widens dot products from $d_h$ to $512$ $\Rightarrow$ \emph{more} FLOPs.\par\vspace{6pt}
+        Instead, expand $c_t\to K,V$ and run standard FlashAttention.\par\vspace{6pt}
+        \textbf{Still $\mathcal{O}(T^2)$.}
+      \end{alertblock}
+    \end{column}
+  \end{columns}
+  \vfill
+  \centering\small To break the training wall, we must change \textbf{which tokens attend to which}.
+\end{frame}
+
+\begin{frame}{Training Route 1: DeepSeek Sparse Attention (DSA)}
+  \centering
+  \begin{tikzpicture}[scale=.86,transform shape,every node/.style={font=\scriptsize,align=center},
+    box/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=.78cm,minimum width=1.95cm},
+    cheap/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=.78cm,minimum width=2.25cm},
     arr/.style={-{Stealth[length=4pt]},thick}]
     \node[box] (q) at (0,0) {query $t$};
-    \node[cheap] (idx) at (2.9,0) {indexer\\all $T$ positions};
-    \node[cheap] (top) at (5.8,0) {top-$k$\\$k=2048$};
-    \node[box] (mla) at (8.7,0) {MLA over\\$k$ latents};
+    \node[cheap] (idx) at (3.0,0) {FP8 indexer\\all $T$ positions};
+    \node[cheap] (top) at (6.1,0) {top-$k$\\$k=2048$};
+    \node[box] (mla) at (9.1,0) {MLA over\\$k$ tokens};
     \draw[arr] (q)--(idx); \draw[arr] (idx)--(top); \draw[arr] (top)--(mla);
-    \draw[arr] (q.north) -- ++(0,.45) -| (mla.north);
+    \draw[arr] (q.north) -- ++(0,.38) -| (mla.north);
   \end{tikzpicture}
-  \par\vspace{6pt}
+  \par\vspace{4pt}
   \[
     I_{t,s}=\sum_{j=1}^{H^I} w_{t,j}\,\operatorname{ReLU}\!\big(q^{I}_{t,j}\cdot k^{I}_{s}\big),
     \qquad
     \mathcal{S}_t=\operatorname{top-}k_s\,I_{t,s}
   \]
   \small
-  \begin{tabular}{@{}lcc@{}}
-    \toprule
-    Per layer & dense MLA & MLA + DSA \\
-    \midrule
-    attention, per query & $\mathcal{O}(T)$ & $\mathcal{O}(k)$ \\
-    indexer, per query & --- & $\mathcal{O}(T)$, cheap per pair \\
-    extra cache per token & --- & one indexer key (128 values) \\
-    \bottomrule
-  \end{tabular}
-  \smallsource{DeepSeek-V3.2 (2025); $H^I=32$ heads of width 128 in all three models}
-\end{frame}
-
-\begin{frame}{Why DSA pays even though the indexer is still $\mathcal{O}(T)$}
-  \small
-  Multiply--adds for one query--key pair, Mistral Large 4 shapes, absorbed MLA:
-  \par\vspace{6pt}
-  \centering
-  \begin{tabular}{@{}lrr@{}}
-    \toprule
-    & per head & all heads \\
-    \midrule
-    MLA: score ($512+64$) and value ($512$) & 1088 & $64\times1088\approx70$k \\
-    Indexer: $32$ heads $\times\,128$ & 128 & $\approx4$k \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{8pt}
-  \raggedright
   \begin{itemize}
       \setlength{\itemsep}{4pt}
-    \item About $17\times$ less work per pair, often in FP8, on all $T$ positions.
-    \item Full attention only on $k=2048$ of them.
-    \item Prefill keeps an $\mathcal{O}(T^2)$ indexer term: cheaper per pair, not sub-quadratic.
+    \item Core attention caps at $\mathcal{O}(Tk)$; the FP8 indexer ($H^I{=}32, d^I{=}128$) is \textbf{$\sim5\times$ cheaper} than training FlashAttention ($\sim17\times$ vs.\ decode MLA).
+    \item \textbf{Trained in two stages:} dense warmup to distill the indexer, then sparse training.
   \end{itemize}
-  \begin{alertblock}{Trained in, not switched on}
-    \small DeepSeek first trains the indexer to match dense attention, then continues training with sparse selection.
-  \end{alertblock}
 \end{frame}
 
-\begin{frame}{Kimi Delta Attention: a fixed-size state per head}
-  \small
-  \[
-    S_t=\big(I-\beta_t\,k_tk_t^{\top}\big)\operatorname{Diag}(\alpha_t)\,S_{t-1}+\beta_t\,k_t v_t^{\top},
-    \qquad
-    o_t=S_t^{\top}q_t,
-    \qquad S_t\in\mathbb{R}^{d_k\times d_v}
-  \]
-  \begin{columns}[t]
-    \begin{column}{0.52\linewidth}
-      \footnotesize
-      \begin{itemize}
-          \setlength{\itemsep}{2pt}
-        \item $\alpha_t\in(0,1)^{d_k}$: forget gate \textbf{per channel}. Gated DeltaNet uses one scalar per head.
-        \item $\beta_t$: write strength; $(I-\beta_tk_tk_t^{\top})$ erases what was stored along $k_t$.
-        \item Training: chunk-wise parallel kernels, so mostly matmuls.
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.44\linewidth}
-      \begin{block}{Cost model}
-        \footnotesize
-        State per layer: $H\,d_k\,d_v$ numbers, independent of $T$.\par
-        GLM-5.3-Flash: $64\times128\times128\times4$\,B $=4$\,MiB per layer (FP32).
-      \end{block}
-    \end{column}
-  \end{columns}
-  \vspace{-2pt}
-  \begin{alertblock}{Fixed size is not unlimited memory}
-    \footnotesize The state keeps what fits in $d_k\times d_v$ numbers per head. Exact retrieval of an arbitrary old token needs attention layers.
-  \end{alertblock}
-  \vspace{-6pt}\hfill{\tiny\color{neutraldark}Source: Kimi Linear (2025); Gated Delta Networks (2024)}
-\end{frame}
-
-\begin{frame}{mHC: four residual streams, mixed under a constraint}
+\begin{frame}{Training Route 2: Kimi Delta Attention (KDA) in chunks}
   \centering
-  \begin{tikzpicture}[scale=.8,transform shape,every node/.style={font=\scriptsize,align=center},
-    stream/.style={draw=themebluedraw,fill=themebluebg,minimum width=.5cm,minimum height=.32cm},
-    blk/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2pt,minimum width=1.7cm,minimum height=.8cm},
-    arr/.style={-{Stealth[length=4pt]},thick}]
-    \foreach \k in {0,1,2,3}{\node[stream] (a\k) at (0,1.2-.42*\k) {}; \node[stream] (b\k) at (7.6,1.2-.42*\k) {};}
-    \node[anchor=east] at (-.4,.57) {$X_l$\\$n\times C$};
-    \node[anchor=west] at (8.0,.57) {$X_{l+1}$};
-    \node[blk] (pre) at (1.75,-.75) {$H^{\text{pre}}$\\$n\to1$};
-    \node[blk] (f) at (3.8,-.75) {$F$\\width $C$};
-    \node[blk] (post) at (5.85,-.75) {$H^{\text{post}}$\\$1\to n$};
-    \node[blk,fill=leafredbg,draw=leafreddraw] (res) at (3.8,.98) {$H^{\text{res}}$, $n\times n$\\doubly stochastic};
-    \draw[arr] (a3.south)|-(pre.west); \draw[arr] (pre)--(f); \draw[arr] (f)--(post); \draw[arr] (post.east)-|(b3.south);
-    \draw[arr] (a1.east)--(res.west); \draw[arr] (res.east)--(b1.west);
+  \begin{tikzpicture}[scale=.90,transform shape,every node/.style={font=\scriptsize,align=center},
+    chk/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum width=2.1cm,minimum height=.82cm},
+    arr/.style={-{Stealth[length=4pt]},thick,themeteal}]
+    \node[chk] (c1) at (0,0) {\textbf{Chunk 1}\\parallel GEMMs};
+    \node[chk] (c2) at (3.3,0) {\textbf{Chunk 2}\\parallel GEMMs};
+    \node[chk] (c3) at (6.6,0) {\textbf{Chunk 3}\\parallel GEMMs};
+    \draw[arr] (c1)--(c2) node[midway,above,font=\scriptsize\bfseries,text=accentdark] {$S_1$};
+    \draw[arr] (c2)--(c3) node[midway,above,font=\scriptsize\bfseries,text=accentdark] {$S_2$};
+    \node[anchor=west,font=\scriptsize,text=inkmuted] at (7.9,0) {$S\in\mathbb{R}^{d_k\times d_v}$\\per head};
   \end{tikzpicture}
   \par\vspace{4pt}
   \[
-    X_{l+1}=H^{\text{res}}_l X_l+\big(H^{\text{post}}_l\big)^{\top}F\big(H^{\text{pre}}_l X_l\big)
+    S_t=\big(I-\beta_t\,k_tk_t^{\top}\big)\operatorname{Diag}(\alpha_t)\,S_{t-1}+\beta_t\,k_t v_t^{\top},
+    \qquad
+    o_t=S_t^{\top}q_t
   \]
-  \small\raggedright
+  \small
   \begin{itemize}
-      \setlength{\itemsep}{3pt}
-    \item Sinkhorn iterations make $H^{\text{res}}$ doubly stochastic, so mixing cannot amplify the signal across depth.
-    \item GLM-5.3-Flash: $n=4$, 20 Sinkhorn iterations. Reported cost about $6.7\%$ training time.
-    \item Systems cost: each token carries a $4\times$ wider residual state between blocks.
+      \setlength{\itemsep}{4pt}
+    \item \textbf{Fast on GPUs:} parallel GEMMs within chunks, fixed state $S$ between chunks $\Rightarrow$ $\mathcal{O}(T)$ training.
+    \item \textbf{The price:} CP (M8) must pass states across ranks, and $S$ is \textbf{lossy}---so GLM-5.3-Flash keeps 1-in-4 sparse MLA layers for exact recall.
   \end{itemize}
-  \vspace{-4pt}\hfill{\tiny\color{neutraldark}Source: Hyper-Connections (2024); mHC (2025)}
 \end{frame}
 
-\checkpoint{the price of DSA}
-{DSA still has an $\mathcal{O}(T^2)$ term in prefill. Give two reasons it can still be worth training a model with it.}
+\checkpoint{the training price of DSA}
+{DSA still runs an $\mathcal{O}(T^2)$ indexer during training. Why does it still win at long context, and why can't you just turn it on at inference time?}
 
-\begin{frame}{The price of DSA: one possible answer}
+\begin{frame}{The training price of DSA: answer}
+  \small
   \begin{itemize}
       \setlength{\itemsep}{8pt}
-    \item \textbf{Constant factor:} the quadratic term runs at about 4k multiply--adds per pair, often FP8, instead of about 70k.
-    \item \textbf{Decode:} attention reads $k=2048$ latents per layer, not $T$; only the small indexer keys are scanned.
-    \item \textbf{What it does not do:} the cache still grows with $T$, and the indexer scan becomes the next per-request term to reduce.
+    \item \textbf{Constant factor + FP8:} full attention drops to $\mathcal{O}(Tk)$, while the indexer costs $\sim5\times$ fewer FLOPs/pair and runs in FP8.
+    \item \textbf{Must be trained in:} a dense model never learned to concentrate attention inside top-$2048$ indexer picks.
   \end{itemize}
 \end{frame}
 
-% ---------------------------------------------------------------- 17 min
-\section{Case study: Mistral Large 4}
+% ----------------------------------------------------------------
+\section{Bottleneck 2 (Inference): per-request decode}
 
-\begin{frame}{Mistral Large 4: the config}
-  \footnotesize
-  \begin{tabular}{@{}>{\ttfamily}l l l@{}}
+\begin{frame}{Common base: MLA with and without RoPE (M9)}
+  \centering
+  \small
+  \begin{tabular}{@{}lccc@{}}
     \toprule
-    \normalfont Field & Value & Reading \\
+    Layer type & $d_c$ & $d_R$ & cached elements \\
     \midrule
-    hidden\_size, layers & 6144, 72 & \\
-    kv\_lora\_rank, qk\_rope\_head\_dim & 512, 64 & 576 cached elements \\
-    index\_topk & 2048 & DSA in all 72 layers \\
-    indexer\_types & 44 full, 28 shared & reuse the previous selection \\
-    kv\_source\_layers & 63 distinct & 39, 43, \ldots, 71 read layer 35 \\
-    no\_rope\_layers & 18 NoPE & one layer in four \\
-    n\_routed\_experts, top-$k$ & 128, 4 (+1 shared) & softmax router \\
-    moe\_intermediate\_size & 6144 & $\approx113$M per expert \\
-    final\_logit\_softcapping & 30 & \\
-    vocab, context & 204,800, $2^{20}$ & \\
+    Mistral Large 4, RoPE (54 / 72) & 512 & 64 & 576 \\
+    Mistral Large 4, NoPE (18 / 72) & 512 & 0 & 512 \scriptsize(576 padded) \\
+    GLM-5.3-Flash, all 11 MLA layers & 512 & 0 & 512 \\
     \bottomrule
   \end{tabular}
-  \par\vspace{8pt}
-  \small Counting from these fields: $\approx1.05$T total, $\approx52$B active per token ($\approx50$B without embeddings and output layer).
-  \smallsource{\texttt{config.json}, Hugging Face; FP8 block-scaled checkpoint}
+  \par\vspace{12pt}
+  \raggedright
+  \begin{itemize}
+      \setlength{\itemsep}{6pt}
+    \item Both models absorb $W^{UK}, W^{UV}$ at decode to stream only the latent $c_t$.
+    \item \textbf{NoPE works} because neighboring RoPE layers (Mistral) or KDA layers (GLM) already encode order---and avoids 1M RoPE extrapolation.
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{Two different kinds of sharing}
+\begin{frame}{Mistral Large 4: DSA exposes the indexer scan}
+  \small
+  Cache: $63\times576\times2 + 44\times132 = \mathbf{76.5\text{ KiB/tok}}$ ($\mathbf{76.5\text{ GiB}}$ at $T=2^{20}$, BF16).
+  \par\vspace{6pt}
+  \centering
+  \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize}]
+    \fill[panelbg,rounded corners=5pt] (0,-2.85) rectangle (10.6,0.52);
+    \node[anchor=west,text=inkmuted] at (.25,.22) {Without DSA (dense MLA, 63 tables):};
+    \node[anchor=east,font=\scriptsize\bfseries,text=signaldark] at (10.35,.22) {76.1 GB / token};
+    \draw[panelborder] (.25,-.02)--(10.35,-.02);
+    % Linear bars: 10 GB = 5.3 cm
+    \node[anchor=east] at (4.15,-.46) {72 unshared indexers};
+    \filldraw[fill=white,draw=leafreddraw,densely dashed,thick,rounded corners=1.5pt] (4.30,-.63) rectangle ++(5.30,.34);
+    \node[anchor=west,text=inkmuted] at (9.70,-.46) {10.0 GB};
+    \node[anchor=east,font=\scriptsize\bfseries,text=signaldark] at (4.15,-1.10) {44 owned indexers};
+    \fill[leafred,rounded corners=1.5pt] (4.30,-1.28) rectangle ++(3.23,.36);
+    \node[anchor=west,font=\scriptsize\bfseries,text=signaldark] at (7.64,-1.10) {6.1 GB};
+    \node[anchor=east] at (4.15,-1.74) {72 sparse attn ($k=2048$)};
+    \fill[themenavy,rounded corners=1.5pt] (4.30,-1.91) rectangle ++(.12,.34);
+    \node[anchor=west,font=\scriptsize\bfseries,text=themenavy] at (4.52,-1.74) {0.17 GB};
+    \node[anchor=east,text=accentdark] at (4.15,-2.38) {GLM-5.3 (11 pooled idx + attn)};
+    \fill[themeteal,rounded corners=1.5pt] (4.30,-2.55) rectangle ++(.24,.34);
+    \node[anchor=west,font=\scriptsize\bfseries,text=accentdark] at (4.64,-2.38) {0.41 GB (+ 0.14 GB state)};
+  \end{tikzpicture}
+  \par\vspace{6pt}
+  \small\raggedright
+  Sparse attention is tiny (\textbf{0.17 GB})---so the \textbf{indexer scan} dominates per-request traffic at 1M.
+\end{frame}
+
+\begin{frame}{Mistral Large 4's two sharing keys}
   \begin{columns}[t]
     \begin{column}{0.48\linewidth}
-      \begin{block}{Indexer sharing: the selection}
+      \begin{block}{Indexer sharing: reuse the \emph{selection}}
         \small
-        A \texttt{shared} layer attends to the same 2048 positions as the latest \texttt{full} layer, with its own queries and its own latents.\par\vspace{4pt}
-        \textbf{Saves:} the $\mathcal{O}(T)$ indexer scan and the indexer keys in 28 layers.
+        28 \texttt{shared} layers reuse the top-2048 positions from the latest \texttt{full} layer (with their own $Q$ and latents).\par\vspace{6pt}
+        \textbf{Saves:} cuts 1M scan from \textbf{10.0 $\to$ 6.1 GB} + 28 layers of indexer keys.
       \end{block}
     \end{column}
     \begin{column}{0.48\linewidth}
-      \begin{exampleblock}{KV sharing: the cache}
+      \begin{exampleblock}{KV sharing: reuse the \emph{cache}}
         \small
-        Nine NoPE layers (39, 43, \ldots, 71) write no latent. They attend over layer 35's cache, also NoPE.\par\vspace{4pt}
-        \textbf{Saves:} $9\times1152$ B per token, $12.5\%$ of the latent.
+        9 late NoPE layers (39, 43, \ldots, 71) attend over layer 35's latent cache.\par\vspace{6pt}
+        \textbf{Saves:} \textbf{12.5\%} of latent memory ($9\times1152$ B/tok), independently of indexer sharing.
       \end{exampleblock}
     \end{column}
   \end{columns}
   \vfill
-  \small The KV-sharing layers keep their own indexers: the two mechanisms are independent.\par
-  \vspace{4pt}
-  \footnotesize\textcolor{inkmuted}{Neither Mistral nor vLLM states why these choices were made; the savings above are what the config implies.}
+  \centering\footnotesize With FP8 latents, vLLM reports 47,136 B/tok instead of 78,384 B/tok.
 \end{frame}
 
-\begin{frame}{Cache per token, and what remains at $T=2^{20}$}
-  \small
-  BF16 latent, FP8 indexer key (128\,B + 4\,B scale, as in vLLM):
-  \[
-    \underbrace{63\times576\times2}_{72{,}576\ \text{B}}
-    +\underbrace{44\times132}_{5{,}808\ \text{B}}
-    =78{,}384\ \text{B}\approx76.5\ \text{KiB per token}
-  \]
-  One request at $T=2^{20}$: \textbf{$\approx77$ GiB}. With an FP8 latent, vLLM reports 47,136 B per token.
-  \par\vspace{8pt}
-  Per decode step and request at $T=2^{20}$:
-  \par\vspace{4pt}
-  \centering
-  \begin{tabular}{@{}lr@{}}
-    \toprule
-    sparse attention: $63\times2048\times1152$ & $0.15$ GB \\
-    indexer scan: $44\times2^{20}\times132$ & $\mathbf{6.1}$ \textbf{GB} \\
-    active weights (FP8), shared by the batch & $\approx52$ GB \\
-    \bottomrule
-  \end{tabular}
-  \begin{alertblock}{The next bottleneck}
-    \small At long context and large batch, the indexer scan dominates per-request traffic. Indexer sharing reduces exactly this term.
-  \end{alertblock}
-\end{frame}
-
-% ---------------------------------------------------------------- 18 min
-\section{Case study: GLM-5.2 to GLM-5.3-Flash}
-
-\begin{frame}{Same MoE recipe, three of four attention layers replaced}
-  \footnotesize
-  \begin{tabular}{@{}lll@{}}
-    \toprule
-    & GLM-5.2 & GLM-5.3-Flash \\
-    \midrule
-    total / active & 744B / 40B & 320B / 18B \\
-    hidden, layers & 6144, 78 (+1 MTP) & 4096, 45 (+1 MTP) \\
-    attention & 78 MLA + DSA & 34 KDA + 11 MLA + DSA (\texttt{KKKD}) \\
-    $d_c$ / $d_R$ & 512 / 64 & 512 / 0, NoPE \\
-    indexer & 21 own, 57 shared & 11 own, pooled by 4 tokens \\
-    KDA heads & --- & $64\times128\times128$, conv width 4 \\
-    experts & 256, top-8, +1 shared & 288, top-8, +1 shared \\
-    expert width & 2048 & 2048 \\
-    router & sigmoid, bias balancing & same \\
-    residual & standard & mHC, 4 streams \\
-    vision & --- & native ViT, 24 layers \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{8pt}
-  \small Counting from the config: $\approx313$B + $\approx7$B MTP; $\approx17$--$18$B active.
-  \smallsource{\texttt{config.json} files, Hugging Face; Raschka (2026)}
-\end{frame}
-
-\begin{frame}{Cache per token against a fixed state}
-  \small
-  \[
-    \text{cache: }\ 11\times512\times2+11\times132=12{,}716\ \text{B}\approx12.4\ \text{KiB per token}
-  \]
-  \[
-    \text{state: }\ 34\times64\times128\times128\times4\ \text{B}=136\ \text{MiB per request (FP32)}
-  \]
-  \centering
-  \begin{tabular}{@{}rrr@{}}
-    \toprule
-    $T$ & Mistral Large 4 & GLM-5.3-Flash (cache + state) \\
-    \midrule
-    4k & 0.30 GiB & 0.18 GiB \\
-    32k & 2.4 GiB & 0.52 GiB \\
-    128k & 9.6 GiB & 1.7 GiB \\
-    $2^{20}$ & 76.5 GiB & 12.5 GiB \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{6pt}
-  \raggedright
-  GLM-5.2 for comparison: $\approx90.5$ KiB per token.
-  \begin{alertblock}{Crossover near 11k tokens}
-    \small Below it, most per-request memory is fixed state. Short-prompt, high-concurrency serving gains much less than the 1M headline suggests.
-  \end{alertblock}
-\end{frame}
-
-\begin{frame}{Why keep eleven attention layers?}
-  \begin{columns}[t]
-    \begin{column}{0.48\linewidth}
-      \begin{block}{What they provide}
-        \small
-        \begin{itemize}
-            \setlength{\itemsep}{3pt}
-          \item Exact access to any earlier token; the KDA state is a summary.
-          \item NoPE is enough: KDA already encodes order.
-          \item Only 11 indexers, scoring pools of 4 tokens: a much smaller $\mathcal{O}(T)$ scan.
-        \end{itemize}
-      \end{block}
+\begin{frame}{GLM-5.3-Flash: growing cache vs.\ fixed-state floor}
+  \begin{columns}[c]
+    \begin{column}{0.56\linewidth}
+      \centering
+      \begin{tikzpicture}[scale=0.92,transform shape,x=1cm,y=1cm,every node/.style={font=\scriptsize}]
+        \fill[panelbg,rounded corners=4pt] (-.72,-.78) rectangle (5.45,4.05);
+        \foreach \y/\yl in {0.31/0.1, 1.34/1, 2.36/10, 3.39/100}{
+          \draw[panelborder,densely dashed] (0,\y)--(4.65,\y);
+          \node[anchor=east,font=\tiny,text=inkmuted] at (-.06,\y) {\yl};
+        }
+        \foreach \x/\xl in {0/1k, 0.93/4k, 1.86/16k, 2.79/64k, 3.72/256k, 4.65/1M}{
+          \draw[panelborder,densely dashed] (\x,0)--(\x,3.7);
+          \node[anchor=north,font=\tiny,text=inkmuted] at (\x,-.08) {\xl};
+        }
+        \draw[->,thick,inkmuted] (0,0)--(4.75,0);
+        \draw[->,thick,inkmuted] (0,0)--(0,3.8);
+        \node[font=\tiny,text=inkmuted] at (2.32,-.56) {Context length $T$ (log scale)};
+        \node[font=\tiny,text=inkmuted,rotate=90] at (-.54,1.85) {Memory / request (GiB)};
+        \draw[thick,densely dashed,inkmuted] (0,0.41)--(4.65,3.50);
+        \draw[very thick,leafred] (0,0.18)--(4.65,3.27);
+        \draw[very thick,themeteal] plot[smooth] coordinates {(0,0.48) (0.93,0.58) (1.61,0.75) (2.32,1.05) (3.25,1.57) (4.65,2.47)};
+        \draw[panelborder,densely dashed] (1.61,0)--(1.61,0.75);
+        \filldraw[fill=themeteal,draw=white,thick] (1.61,0.75) circle (2.4pt);
+        \node[anchor=north west,font=\tiny\bfseries,text=accentdark] at (1.65,0.68) {state = cache ($\sim$11k)};
+        \draw[thick,themeteal] (4.73,3.27)--(4.83,3.27)--(4.83,2.47)--(4.73,2.47);
+        \node[anchor=west,font=\tiny\bfseries,text=accentdark,align=left] at (4.86,2.87) {$\sim$6$\times$\\less};
+        \node[anchor=north west,font=\tiny,text=inkmuted] at (.12,3.68) {- - 7B GQA (128 GiB)};
+        \node[anchor=north west,font=\tiny\bfseries,text=signaldark] at (.12,3.38) {--- ML4 (76.5 GiB)};
+        \node[anchor=north west,font=\tiny\bfseries,text=accentdark] at (.12,3.08) {--- GLM-5.3 (12.5 GiB)};
+      \end{tikzpicture}
     \end{column}
-    \begin{column}{0.48\linewidth}
-      \begin{alertblock}{What the design costs}
-        \small
-        \begin{itemize}
-            \setlength{\itemsep}{3pt}
-          \item Lossy memory in 34 layers: ask for retrieval-heavy evaluations, not perplexity.
-          \item Two layer types to fuse, shard and serve.
-          \item Context parallelism passes a state between ranks instead of K/V blocks (M8).
-          \item $4\times$ wider residual (mHC).
-        \end{itemize}
-      \end{alertblock}
+    \begin{column}{0.42\linewidth}
+      \small
+      \textbf{Growing cache} (11 layers):\par
+      \textbf{12.4 KiB/tok} \scriptsize(NoPE MLA + idx)\par\vspace{8pt}
+      \small
+      \textbf{Fixed KDA state} (34 layers):\par
+      \textbf{136 MiB} \scriptsize(FP32, $64\times128^2$)\par\vspace{8pt}
+      \small
+      \textbf{Crossover:} $\approx\mathbf{11\text{k}}$ tokens.\par\vspace{6pt}
+      11 indexers pooled $\times4$ $\Rightarrow$ \textbf{0.38 GB} scan at 1M.
     \end{column}
   \end{columns}
-  \vfill
-  \footnotesize\textcolor{inkmuted}{Pooling by 4 tokens is read from the config and the Transformers code; Z.ai has not described it.}
 \end{frame}
 
-\checkpoint{crossover}
-{A service runs GLM-5.3-Flash with 4k-token chats at 200 concurrent requests. Another runs 512k-token code-base queries, 4 at a time. For which one does the hybrid design save more memory over Mistral Large 4's scheme, and roughly by how much?}
+\checkpoint{the 11k crossover}
+{Workload A: 4k chats, 200 concurrent requests. Workload B: 512k code queries, 4 concurrent requests. Where does GLM-5.3-Flash save more memory over Mistral Large 4, and by roughly how much?}
 
-\begin{frame}{Crossover: one possible answer}
-  \small
-  Per request, from the cost model:
-  \par\vspace{4pt}
+\begin{frame}{The 11k crossover: answer}
   \centering
+  \small
   \begin{tabular}{@{}lrrr@{}}
     \toprule
-    & per request, ML4 & per request, GLM-5.3 & total ratio \\
+    Workload & Mistral Large 4 & GLM-5.3-Flash & Ratio \\
     \midrule
-    4k, 200 requests & 0.30 GiB & 0.18 GiB & $\approx1.6\times$ \\
-    512k, 4 requests & 38.3 GiB & 6.3 GiB & $\approx6\times$ \\
+    4k, 200 requests & 0.30 GiB & 0.18 GiB & $\approx\mathbf{1.6\times}$ \\
+    512k, 4 requests & 38.3 GiB & 6.3 GiB & $\approx\mathbf{6.0\times}$ \\
     \bottomrule
   \end{tabular}
-  \par\vspace{8pt}
+  \par\vspace{10pt}
   \raggedright
   \begin{itemize}
       \setlength{\itemsep}{5pt}
-    \item Short contexts: the fixed 136 MiB state dominates GLM-5.3's footprint.
-    \item Long contexts: only the 11 latent layers grow, so the ratio approaches $76.5/12.4\approx6$.
-    \item Compare cache layouts, not model quality: these are different models.
+    \item \textbf{Short prompts (4k):} the 136 MiB fixed state dominates GLM-5.3-Flash.
+    \item \textbf{Long prompts (512k):} only 11 layers grow $\Rightarrow$ approaches $76.5/12.4\approx6\times$.
+    \item \textbf{Next (M10):} how serving schedulers pack short vs.\ long requests.
   \end{itemize}
 \end{frame}
 
-% ---------------------------------------------------------------- side by side
-\begin{frame}{Side by side}
-  \footnotesize
-  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.27\linewidth}>{\raggedright\arraybackslash}p{.31\linewidth}>{\raggedright\arraybackslash}p{.33\linewidth}@{}}
+% ----------------------------------------------------------------
+\section{Side-by-side synthesis}
+
+\begin{frame}{Two bottlenecks, two routes}
+  \centering
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{.21\linewidth}>{\raggedright\arraybackslash}p{.35\linewidth}>{\raggedright\arraybackslash}p{.36\linewidth}@{}}
     \toprule
-    & Mistral Large 4 & GLM-5.3-Flash \\
+    & \textbf{Mistral Large 4} & \textbf{GLM-5.3-Flash} \\
     \midrule
-    main idea & every layer sparse; share selections and caches & most layers recurrent; the rest sparse \\
-    cache per token & $\approx76.5$ KiB & $\approx12.4$ KiB + 136 MiB fixed \\
-    per-request scan & indexer, 44 layers & indexer, 11 layers, pooled \\
-    experts & 128, top-4, $d_{ff}=6144$ & 288, top-8, $d_{ff}=2048$ \\
-    dispatch, BF16 & $4\times6144\times2=48$ KiB & $8\times4096\times2=64$ KiB \\
-    FLOPs per byte sent & $\approx18$k & $\approx6$k \\
-    position & 3:1 RoPE : NoPE & NoPE; order from KDA \\
+    \textbf{Training fix} & DSA: $\mathcal{O}(Tk)$ attn + FP8 indexer & KDA: $\mathcal{O}(T)$ chunked GEMMs (3 in 4) \\
+    \addlinespace[4pt]
+    \textbf{Inference fix} & MLA + 28 shared indexers + 9 shared KV & NoPE MLA (11 layers) + pooled indexers \\
+    \addlinespace[4pt]
+    \textbf{Next bottleneck} & \textbf{6.1 GB} indexer scan \& 76.5 GiB cache & \textbf{136 MiB} state floor (11k) \& lossy recall \\
+    \addlinespace[4pt]
+    \textbf{Ask for} & decode ITL vs.\ $T$ up to 1M & multi-needle retrieval vs.\ all-attention \\
     \bottomrule
   \end{tabular}
-  \par\vspace{2pt}
-  {\scriptsize\textcolor{inkmuted}{Dispatch: per token and MoE layer. FLOPs: routed-expert FLOPs per dispatched byte.}}
-  \par\vspace{4pt}
-  \small
-  \begin{block}{Module 8 connection}
-    Fine-grained experts give more expert combinations per token, but less compute for each byte sent through All-to-All. That communication is harder to hide.
-  \end{block}
-\end{frame}
-
-% ---------------------------------------------------------------- 15 min
-\section{Exercise: read an unknown config}
-
-\begin{frame}{Model X (invented for this exercise)}
-  \footnotesize
-  \begin{tabular}{@{}ll@{}}
-    \toprule
-    hidden\_size & 5120 \\
-    layers & 48, pattern \texttt{GGGM} (G: gated DeltaNet, M: MLA) \\
-    MLA & $d_c=512$, $d_R=64$, dense (no indexer) \\
-    linear layers & 40 heads, $d_k=d_v=128$, FP32 state \\
-    MoE & 256 routed, top-8, 1 shared, $d_{ff}=1536$ \\
-    dense layers before MoE & 2, $d_{ff}=12288$ \\
-    vocabulary & 160,000, untied embeddings \\
-    attention and recurrent projections & 6.0B parameters in total (given) \\
-    \bottomrule
-  \end{tabular}
-  \par\vspace{6pt}
-  \small
-  \begin{enumerate}
-      \setlength{\itemsep}{2pt}
-    \item KV-cache bytes per token in BF16.
-    \item Recurrent state per request.
-    \item Crossover context, and the per-request total at 128k.
-    \item Total and active parameters (a SwiGLU expert has $3\,C\,d_{ff}$).
-    \item Which cost does it target? What evidence would you ask for?
-  \end{enumerate}
-\end{frame}
-
-\begin{frame}{Model X: one possible answer}
-  \small
-  \begin{enumerate}
-      \setlength{\itemsep}{4pt}
-    \item $12\times576\times2=13{,}824$ B $=13.5$ KiB per token (all-MLA: 54 KiB).
-    \item $36\times40\times128\times128\times4$ B $=90$ MiB.
-    \item $90\ \text{MiB}/13.5\ \text{KiB}\approx6.8$k tokens. At 128k: $1.69+0.09\approx1.8$ GiB (all-MLA: 6.75 GiB).
-    \item Expert: $3\times5120\times1536\approx23.6$M. MoE: $46\times257\times23.6\text{M}\approx279$B total, $46\times9\times23.6\text{M}\approx9.8$B active. Add dense $0.38$B, embeddings $1.64$B, projections $6.0$B: $\approx$\,\textbf{287B total}, $\approx$\,\textbf{17.8B active}.
-    \item Per-request memory and bandwidth at long context. Ask for multi-needle and multi-hop retrieval against an all-attention baseline trained the same way, and measured decode throughput against context length.
-  \end{enumerate}
 \end{frame}
 
 \takeaways
-{A config is a list of cost decisions: read the layer pattern, cached elements, indexer and expert fields before the benchmark table.}
-{DSA makes attention $\mathcal{O}(k)$ per query but keeps a cheap $\mathcal{O}(T)$ scan; sharing selections and caches targets what remains.}
-{Hybrid recurrence trades a growing cache for a fixed state: compute the crossover before claiming a memory win.}
-{Every saving moves the bottleneck: indexer scans, fixed state, wider residuals, All-to-All per FLOP.}
+{In an MoE at 1M tokens, attention hits \textbf{two walls}: $\mathcal{O}(T^2)$ training compute and per-request decode state.}
+{MLA compresses decode cache, not $\mathcal{O}(T^2)$ training---break training with \textbf{DSA} (top-$k$) or \textbf{chunked KDA} ($\mathcal{O}(T)$).}
+{DSA drops decode attention to 0.17 GB and exposes the \textbf{indexer scan} (6.1 GB) $\Rightarrow$ indexer \& KV sharing.}
+{3:1 hybrid recurrence cuts cache $6\times$ at 1M but adds a \textbf{136 MiB fixed state} $\Rightarrow$ check the crossover first.}
 
 \begin{frame}{Sources}
   \footnotesize
   \begin{itemize}
-      \setlength{\itemsep}{3pt}
-    \item Mistral Large 4: \texttt{config.json}; Hugging Face release post; vLLM day-0 post (Oct.\ 2026).
-    \item GLM-5.3-Flash and GLM-5.2: \texttt{config.json}; Transformers \texttt{glm5\_next} docs; Raschka, \emph{GLM-5.3-Flash architecture notes} (Aug.\ 2026).
-    \item GLM-5 technical report (2026): DSA in the GLM-5 family.
-    \item DeepSeek-V3.2 (2025): DeepSeek Sparse Attention.
-    \item Kimi Linear (2025); Gated Delta Networks (2024).
-    \item Hyper-Connections (2024); mHC (2025).
-    \item DeepSeek-V2 (2024): multi-head latent attention.
+      \setlength{\itemsep}{5pt}
+    \item Mistral Large 4: technical report (\texttt{alphaxiv.org/abs/2611.mistral-large-4}), \texttt{config.json}, HF \& vLLM posts.
+    \item GLM-5.3-Flash: \texttt{config.json}, Transformers \texttt{glm5\_next} docs, Raschka (2026).
+    \item DeepSeek-V3.2 (2025): DSA; Kimi Linear (2025) \& GDN (2024): KDA; DeepSeek-V2 (2024): MLA.
   \end{itemize}
+\end{frame}
+
+\appendix
+\section{Optional depth}
+
+\begin{frame}{Optional: how Mistral Large 4 almost wasn't DSA}
+  \centering
+  \begin{tikzpicture}[scale=.84,transform shape,every node/.style={font=\scriptsize,align=center},
+    stage/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+    warn/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+    fix/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+    arr/.style={-{Stealth[length=4pt]},thick}]
+    \node[stage] (s1) at (0,0) {\textbf{1.\ Initial stack}\\SWA + CLA + YOCO\\$16\times$ less KV};
+    \node[warn]  (s2) at (3.1,0) {\textbf{2.\ Agentic trap}\\Perplexity OK,\\SWE-bench drops};
+    \node[stage] (s3) at (6.2,0) {\textbf{3.\ Surgery}\\Open SWA, drop CLA,\\keep YOCO (L35)};
+    \node[fix]   (s4) at (9.3,0) {\textbf{4.\ DSA retrofit}\\15.1B KL warmup\\+ 198B sparse};
+    \draw[arr] (s1)--(s2); \draw[arr] (s2)--(s3); \draw[arr] (s3)--(s4);
+  \end{tikzpicture}
+  \par\vspace{10pt}
+  \small\raggedright
+  \begin{itemize}
+      \setlength{\itemsep}{5pt}
+    \item \textbf{Perplexity hid the bug:} MMLU Redux looked fine, but SWE-bench Verified degraded from full attention $\to$ SWA $\to$ CLA.
+    \item \textbf{Checkpoint surgery} on the Phase-1 model recovered full attention without restarting 1T pretraining, then retrofitted DSA.
+  \end{itemize}
+  \smallsource{Mistral Large 4 technical report (\texttt{alphaxiv.org/abs/2611.mistral-large-4}, \S3)}
+\end{frame}
+
+\begin{frame}{Optional: reading the surgery scars in \texttt{config.json}}
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}>{\raggedright\arraybackslash\ttfamily}p{.24\linewidth}>{\raggedright\arraybackslash}p{.32\linewidth}>{\raggedright\arraybackslash}p{.36\linewidth}@{}}
+    \toprule
+    \normalfont\bfseries Config key & \bfseries Surgery action & \bfseries Why it stayed \\
+    \midrule
+    kv\_source\_layers\newline(9 read L35) & Dropped CLA, \textbf{kept YOCO} & Removing halfway sharing hurt recovery ($8\times10^{23}$ FLOPs test). \\
+    \addlinespace[6pt]
+    indexer\_types:\newline shared (L16+) & Retrofitted DSA\newline(15.1B + 198B tok) & Former SWA groups from L16+ kept high attention similarity. \\
+    \addlinespace[6pt]
+    no\_rope\_layers\newline+ LeRoPE/SSMax & Opened 512-tok SWA; kept global NoPE & Learned frequencies let converted layers put $\sim55\%$ mass past 512 tok. \\
+    \bottomrule
+  \end{tabular}
   \vfill
-  \small Parameter and byte counts are computed from the configs. Cache sizes depend on the implementation: state your convention.
+  \raggedright\small Frontier configs carry both first-principles cost fixes and mid-run engineering history.
+\end{frame}
+
+\begin{frame}{Optional exercise: audit an unseen config (Model X)}
+  \centering
+  \footnotesize
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    \texttt{hidden\_size}, layers & 5120, 48 repeating \texttt{GGGM} (\texttt{G}: GDN, \texttt{M}: MLA) \\
+    MLA (\texttt{M}, 12 layers) & $d_c=512$, $d_R=64$, \textbf{dense} (no indexer) \\
+    Linear (\texttt{G}, 36 layers) & 40 heads, $d_k=d_v=128$, FP32 state \\
+    Size (given) & 287B total / 17.8B active MoE \\
+    \bottomrule
+  \end{tabular}
+  \par\vspace{10pt}
+  \small\raggedright
+  \begin{enumerate}
+      \setlength{\itemsep}{5pt}
+    \item \textbf{Training:} Why do 12 \emph{dense} \texttt{M} layers hurt this MoE, and what changes for CP?
+    \item \textbf{Cache:} KV-cache bytes per token in BF16 (vs.\ 48 all-MLA layers).
+    \item \textbf{Crossover:} Fixed FP32 state, crossover $T^*$, and total memory at 128k.
+    \item \textbf{Evidence:} Which two evaluations or measurements would you demand?
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Optional exercise: Model X (answer)}
+  \small
+  \begin{enumerate}
+      \setlength{\itemsep}{6pt}
+    \item \textbf{Training:} 17.8B active params means small MLP FLOPs, so 12 dense $\mathcal{O}(T^2)$ layers dominate early. CP: ring-pass K/V on \texttt{M}, pass state on \texttt{G}.
+    \item \textbf{Cache:} $12\times576\times2=\mathbf{13.5\text{ KiB/tok}}$ (all-MLA: $54$ KiB/tok).
+    \item \textbf{Crossover:} state $=36\times40\times128^2\times4=\mathbf{90\text{ MiB}}$; $T^*\approx\mathbf{6.8\text{k}}$; at 128k: $\mathbf{1.78\text{ GiB}}$ (all-MLA: $6.75$ GiB).
+    \item \textbf{Evidence:} multi-needle/multi-hop retrieval vs.\ all-attention, plus measured prefill \& decode latency vs.\ $T$.
+  \end{enumerate}
 \end{frame}
 
 \end{document}

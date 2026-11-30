@@ -177,7 +177,7 @@ exercise and later checkpoint discussion.
 
 | Session | Mode | Focus | Output |
 | ---: | --- | --- | --- |
-| 27 | Theory | Read Mistral Large 4 and GLM-5.3-Flash from their configs: sparse attention with indexer and KV sharing, a 3:1 recurrent/attention hybrid, mHC residuals and expert granularity; compute cache, state and parameters for an unseen config | Worked config exercise |
+| 27 | Theory | Read Mistral Large 4 and GLM-5.3-Flash from their configs through two bottlenecks: training attention compute (DSA vs. chunked KDA) and inference decode memory/traffic (MLA, indexer/KV sharing, fixed-state crossover); optional unseen-config exercise | Optional worked config exercise |
 | 28 | Theory | Request lifecycle, continuous batching, paged KV allocation, TTFT, ITL and throughput in a prepared demonstration ([simulator](demos/continuous-batching.html){ target="_blank" }); live vLLM is conditional on preflight | Annotated scheduling trace and benchmark interpretation |
 | 29 | Project Studio | Reproduction Studio 3, Part 1: synthesize results and limitations, prepare evidence charts and draft the defense | Verified result tables and draft slides |
 | 30 | Project Studio | Reproduction Studio 3, Part 2: rehearse the presentation, finalize evidence and prepare for questions | Rehearsed defense |

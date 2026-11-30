@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" role="img" aria-labelledby="title desc">
+  <title id="title">Inference bottleneck: per-request memory crossover and decode read breakdown at 1M tokens</title>
+  <desc id="desc">Left: log-log chart of per-request memory in GiB from 1k to 1M tokens comparing 7B GQA-8, Mistral Large 4, and GLM-5.3-Flash. GLM-5.3-Flash starts at a 136 MiB fixed state floor, equals its KV cache near 11k tokens, and is about 6 times smaller than Mistral Large 4 at 1M tokens. Right: horizontal bar chart of per-request decode bytes read at 1M tokens showing how DSA drops attention reads to 0.17 GB, making the 6.1 GB indexer scan the dominant traffic.</desc>
+  <defs>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .panel{fill:#f3f7fa;stroke:#d8e2e8;stroke-width:1.5}
+      .card{fill:#ffffff;stroke:#d8e2e8;stroke-width:1.2}
+      .legend-box{fill:#ffffff;fill-opacity:.92;stroke:#d8e2e8;stroke-width:1.1}
+      .title{fill:#10233f;font-size:17px;font-weight:700}
+      .label{fill:#10233f;font-size:14px;font-weight:650}
+      .sub{fill:#526476;font-size:12.5px}
+      .tick{fill:#526476;font-size:11.5px}
+      .axis{stroke:#68798a;stroke-width:1.8}
+      .grid{stroke:#d8e2e8;stroke-width:1;stroke-dasharray:4 4}
+      .coral{stroke:#d4562e;fill:none;stroke-width:3}
+      .coral-fill{fill:#ffede5;stroke:#c16c46;stroke-width:1.4}
+      .coral-bar{fill:#e06a43}
+      .coral-text{fill:#b8481f;font-size:13px;font-weight:700}
+      .navy{stroke:#17406b;fill:none;stroke-width:3}
+      .navy-fill{fill:#dce7f1;stroke:#17406b;stroke-width:1.4}
+      .navy-bar{fill:#17406b}
+      .navy-text{fill:#17406b;font-size:13px;font-weight:700}
+      .teal{stroke:#0e8c8c;fill:none;stroke-width:3}
+      .teal-fill{fill:#e2f4f4;stroke:#007f86;stroke-width:1.4}
+      .teal-bar{fill:#0e8c8c}
+      .teal-bar-soft{fill:#7ac7c7}
+      .teal-text{fill:#0a7274;font-size:13px;font-weight:700}
+      .muted-line{stroke:#68798a;fill:none;stroke-width:2.2;stroke-dasharray:6 5}
+      .ghost-bar{fill:#ffffff;stroke:#c16c46;stroke-width:1.6;stroke-dasharray:4 3}
+      .dot-coral{fill:#d4562e;stroke:#ffffff;stroke-width:2.5}
+      .dot-teal{fill:#0e8c8c;stroke:#ffffff;stroke-width:2.5}
+      .flow{fill:none;stroke:#173452;stroke-width:2;marker-end:url(#arr)}
+      .arr-head{fill:#173452}
+      .flow-teal{fill:none;stroke:#0e8c8c;stroke-width:2.2;marker-end:url(#arr-teal)}
+      .arr-teal-head{fill:#0e8c8c}
+      .bracket{fill:none;stroke:#0e8c8c;stroke-width:1.8}
+      @media(prefers-color-scheme:dark){
+        .panel{fill:#182534;stroke:#2c4052}
+        .card{fill:#101b27;stroke:#2c4052}
+        .legend-box{fill:#101b27;fill-opacity:.92;stroke:#2c4052}
+        .title,.label{fill:#f3f7fa}
+        .sub,.tick{fill:#a8bacb}
+        .axis{stroke:#8ea3b5}
+        .grid{stroke:#283b4d}
+        .coral{stroke:#f08a65}
+        .coral-fill{fill:#493025;stroke:#ed9c78}
+        .coral-bar{fill:#e87a54}
+        .coral-text{fill:#f5a384}
+        .navy{stroke:#7ab3e0}
+        .navy-fill{fill:#203850;stroke:#7ab3e0}
+        .navy-bar{fill:#7ab3e0}
+        .navy-text{fill:#90c4eb}
+        .teal{stroke:#54d2d8}
+        .teal-fill{fill:#173b40;stroke:#54d2d8}
+        .teal-bar{fill:#3bbec4}
+        .teal-bar-soft{fill:#257c82}
+        .teal-text{fill:#54d2d8}
+        .muted-line{stroke:#8ea3b5}
+        .ghost-bar{fill:#182534;stroke:#ed9c78}
+        .dot-coral{fill:#f08a65;stroke:#101b27}
+        .dot-teal{fill:#54d2d8;stroke:#101b27}
+        .flow{stroke:#d5e2ec}
+        .arr-head{fill:#d5e2ec}
+        .flow-teal{stroke:#54d2d8}
+        .arr-teal-head{fill:#54d2d8}
+        .bracket{stroke:#54d2d8}
+      }
+</style>
+  </defs>
+  <!-- Left panel -->
+  <rect class="panel" x="10" y="10" width="504" height="370" rx="12"/>
+  <text class="title" x="30" y="39">Per-request memory vs. context T</text>
+  <text class="sub" x="30" y="57">BF16 latents, FP8 indexer keys, FP32 KDA state</text>
+  <line class="grid" x1="76.0" y1="293.7" x2="444.0" y2="293.7"/>
+  <text class="tick" x="68.0" y="297.7" text-anchor="end">0.1</text>
+  <line class="grid" x1="76.0" y1="226.2" x2="444.0" y2="226.2"/>
+  <text class="tick" x="68.0" y="230.2" text-anchor="end">1</text>
+  <line class="grid" x1="76.0" y1="158.6" x2="444.0" y2="158.6"/>
+  <text class="tick" x="68.0" y="162.6" text-anchor="end">10</text>
+  <line class="grid" x1="76.0" y1="91.1" x2="444.0" y2="91.1"/>
+  <text class="tick" x="68.0" y="95.1" text-anchor="end">100</text>
+  <line class="grid" x1="76.0" y1="68.0" x2="76.0" y2="314.0"/>
+  <text class="tick" x="76.0" y="332.0" text-anchor="middle">1k</text>
+  <line class="grid" x1="149.6" y1="68.0" x2="149.6" y2="314.0"/>
+  <text class="tick" x="149.6" y="332.0" text-anchor="middle">4k</text>
+  <line class="grid" x1="223.2" y1="68.0" x2="223.2" y2="314.0"/>
+  <text class="tick" x="223.2" y="332.0" text-anchor="middle">16k</text>
+  <line class="grid" x1="296.8" y1="68.0" x2="296.8" y2="314.0"/>
+  <text class="tick" x="296.8" y="332.0" text-anchor="middle">64k</text>
+  <line class="grid" x1="370.4" y1="68.0" x2="370.4" y2="314.0"/>
+  <text class="tick" x="370.4" y="332.0" text-anchor="middle">256k</text>
+  <line class="grid" x1="444.0" y1="68.0" x2="444.0" y2="314.0"/>
+  <text class="tick" x="444.0" y="332.0" text-anchor="middle">1M</text>
+  <line class="axis" x1="76.0" y1="314.0" x2="450.0" y2="314.0"/>
+  <line class="axis" x1="76.0" y1="314.0" x2="76.0" y2="64.0"/>
+  <text class="sub" x="260.0" y="362" text-anchor="middle">Context length T (tokens, log scale)</text>
+  <text class="sub" x="28" y="191.0" text-anchor="middle" transform="rotate(-90 28 191.0)">Memory per request (GiB)</text>
+  <line class="grid" x1="203.1" y1="265.0" x2="203.1" y2="314.0"/>
+  <polyline class="muted-line" points="76.0,287.1 94.4,277.0 112.8,266.8 131.2,256.6 149.6,246.5 168.0,236.3 186.4,226.2 204.8,216.0 223.2,205.8 241.6,195.7 260.0,185.5 278.4,175.3 296.8,165.2 315.2,155.0 333.6,144.9 352.0,134.7 370.4,124.5 388.8,114.4 407.2,104.2 425.6,94.0 444.0,83.9"/>
+  <polyline class="coral" points="76.0,302.2 94.4,292.0 112.8,281.9 131.2,271.7 149.6,261.6 168.0,251.4 186.4,241.2 204.8,231.1 223.2,220.9 241.6,210.7 260.0,200.6 278.4,190.4 296.8,180.3 315.2,170.1 333.6,159.9 352.0,149.8 370.4,139.6 388.8,129.4 407.2,119.3 425.6,109.1 444.0,99.0"/>
+  <polyline class="teal" points="76.0,282.8 94.4,281.8 112.8,280.4 131.2,278.6 149.6,276.2 168.0,273.1 186.4,269.3 204.8,264.5 223.2,258.9 241.6,252.5 260.0,245.3 278.4,237.4 296.8,229.0 315.2,220.1 333.6,210.9 352.0,201.4 370.4,191.7 388.8,181.9 407.2,172.0 425.6,162.0 444.0,152.0"/>
+  <rect class="legend-box" x="90" y="74" width="234" height="74" rx="8"/>
+  <line class="muted-line" x1="102" y1="92" x2="124" y2="92"/>
+  <text class="sub" x="132" y="96">7B GQA-8 (128 GiB at 1M)</text>
+  <line class="coral" x1="102" y1="113" x2="124" y2="113"/>
+  <text class="coral-text" x="132" y="117">Mistral Large 4 (76.5 GiB)</text>
+  <line class="teal" x1="102" y1="134" x2="124" y2="134"/>
+  <text class="teal-text" x="132" y="138">GLM-5.3-Flash (12.5 GiB)</text>
+  <circle class="dot-teal" cx="203.1" cy="265.0" r="5.5"/>
+  <text class="teal-text" x="213.1" y="287.0">state = cache (~11k)</text>
+  <text class="tick" x="213.1" y="303.0">136 MiB fixed floor below</text>
+  <path class="bracket" d="M448.0 99.0 H454.0 V152.0 H448.0"/>
+  <text class="teal-text" x="459.0" y="123.5">~6×</text>
+  <text class="teal-text" x="459.0" y="139.5">less</text>
+  <!-- Right panel -->
+  <rect class="panel" x="528" y="10" width="422" height="370" rx="12"/>
+  <text class="title" x="548" y="39">Decode reads per token at T = 1M</text>
+  <text class="sub" x="548" y="57">Per-request HBM traffic (linear scale, GB)</text>
+  <!-- Reference pill: Dense MLA before DSA -->
+  <rect class="card" x="548" y="72" width="382" height="34" rx="8"/>
+  <text class="sub" x="562" y="93">Without DSA (dense MLA, 63 tables):</text>
+  <text class="coral-text" x="918" y="93" text-anchor="end">76.1 GB</text>
+  <!-- Mistral Large 4 bars -->
+  <text class="label" x="548" y="130">Mistral Large 4 (after DSA)</text>
+  <text class="tick" x="556" y="149">Indexer scan if all 72 layers owned one</text>
+  <rect class="ghost-bar" x="556.0" y="155" width="295.1" height="19" rx="4"/>
+  <text class="sub" x="859.1" y="169">10.0 GB</text>
+  <text class="coral-text" x="556" y="194">Indexer scan · 44 owned (28 shared)</text>
+  <rect class="coral-bar" x="556.0" y="200" width="180.3" height="21" rx="4"/>
+  <text class="coral-text" x="744.3" y="215">6.1 GB</text>
+  <text class="tick" x="556" y="240">Sparse attention · 72 layers × top-2048</text>
+  <rect class="navy-bar" x="556.0" y="246" width="5.0" height="19" rx="4"/>
+  <text class="navy-text" x="571.0" y="260">0.17 GB</text>
+  <!-- GLM-5.3-Flash bars -->
+  <text class="label" x="548" y="295">GLM-5.3-Flash (3:1 hybrid)</text>
+  <text class="tick" x="556" y="314">11 pooled indexers (÷4) + sparse attn</text>
+  <rect class="teal-bar" x="556.0" y="320" width="12.1" height="16" rx="4"/>
+  <text class="teal-text" x="578.1" y="333">0.41 GB</text>
+  <text class="tick" x="556" y="352">34 KDA states (fixed, FP32)</text>
+  <rect class="teal-bar-soft" x="556.0" y="357" width="4.1" height="14" rx="3"/>
+  <text class="teal-text" x="570.1" y="369">0.14 GB</text>
+</svg>

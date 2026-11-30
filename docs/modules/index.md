@@ -154,16 +154,17 @@ caching and scheduling.
 
 ## 11. Frontier architectures
 
-**Understand:** the design of Mistral Large 4 and GLM-5.3-Flash, read from
-their `config.json`: MLA with and without RoPE, DeepSeek Sparse Attention and
-indexer reuse, cross-layer KV sharing, Kimi Delta Attention in a 3:1 hybrid,
-four-stream mHC residuals, and expert granularity.
+**Understand:** how Mistral Large 4 and GLM-5.3-Flash attack two long-context
+bottlenecks directly in their `config.json`: \(\mathcal{O}(T^2)\) attention
+compute in **training** (DSA lightning indexer vs. chunk-wise KDA recurrence)
+and per-request decode memory and traffic in **inference** (MLA, indexer and KV
+sharing, and hybrid fixed states).
 
-**Practice:** compute parameters, cached bytes per token, recurrent state and
-the cache/state crossover for an unseen config.
+**Optional practice:** audit an unseen hybrid config for both training
+bottlenecks and inference cache/state crossover.
 
-**Explain:** for each design choice, the cost it reduces and the cost it
-adds: an $\mathcal{O}(T)$ indexer scan, a fixed per-request state, a wider
-residual, less compute per All-to-All byte.
+**Explain:** how every optimization moves the bottleneck—from attention compute
+to an \(\mathcal{O}(T)\) indexer scan, or from a growing KV cache to a fixed
+per-request state floor.
 
 [Open the module page →](11-frontier-architectures.md) · [Lecture slides (PDF) :material-file-pdf-box:](../slides/11-frontier-architectures.pdf){ target="_blank" }

@@ -2,161 +2,163 @@
 
 ## Purpose
 
-Use the course's cost models to read the design of two very recent open-weight
-models, line by line from their `config.json`:
+Use the course's cost models to inspect two real 2026 open-weight architectures
+directly from their `config.json`:
 
 - **Mistral Large 4** (October 2026, 1T total / 52B active): sparse attention in
   every layer, with indexer reuse and cross-layer KV sharing;
-- **GLM-5.3-Flash** (August 2026, 320B / 18B): a "super hybrid" in which three
-  of every four attention layers are recurrent, and the remaining layers are
+- **GLM-5.3-Flash** (August 2026, 320B total / 18B active): a 3:1 hybrid where
+  three of every four layers are linear-recurrent and the remaining layers are
   sparse.
 
-Both models target a context window of 1,048,576 tokens. At that length the
-dense-Transformer costs from earlier modules stop being abstract: a KV cache of
-tens of GiB per request (Module 9), quadratic prefill (Module 4), expert
-traffic (Module 8). Each architecture choice in these configs reduces one of
-those costs and creates a new one. The session's goal is to name both.
+Both target a context window of \(2^{20} = 1{,}048{,}576\) tokens. Because
+Mixture of Experts (Module 8) already made the MLP sparse, **attention** is what
+hits the wall at long context—in two distinct ways:
+
+1. **Training bottleneck:** quadratic \(\mathcal{O}(T^2)\) attention compute
+   overtakes the active MoE MLP;
+2. **Inference bottleneck:** per-request KV-cache memory and decode HBM traffic
+   grow linearly with \(T\).
+
+Each exotic key in a frontier `config.json` attacks one of these two walls—and
+exposes a new bottleneck right behind it.
 
 !!! note "Session 27 · no required lab"
-    This is a lecture with an in-class pen-and-paper exercise. It adds no
-    coding assignment or report. Speculative decoding is covered in
-    [Module 10](10-serving.md).
+    This is a lecture with an optional pen-and-paper exercise and adds no coding
+    assignment or report. Serving schedulers and speculative decoding follow in
+    [Module 10](10-serving.md) (Session 28).
 
 ## Learning goals
 
 By the end of the session, students should be able to:
 
-- read an MoE/MLA `config.json` and recover total and active parameters, the
-  layer pattern and the cached bytes per token;
-- explain what DeepSeek Sparse Attention removes from attention cost and what
-  it still has to scan;
-- explain the indexer sharing and cross-layer KV sharing in Mistral Large 4,
-  and what each one saves;
-- compare a growing KV cache with the fixed recurrent state of Kimi Delta
-  Attention, and compute the context length at which one exceeds the other;
-- explain why hybrid models keep some attention layers, and why those layers
-  can be NoPE;
-- state what a four-stream residual (mHC) adds to per-token state;
-- relate expert granularity to compute per dispatched byte (Module 8).
-
-## Session plan
-
-| Time | Block | Builds on |
-| --- | --- | --- |
-| 0–10 min | Where the cost goes at a million tokens | Modules 4, 8, 9 |
-| 10–25 min | Four mechanisms: MLA without RoPE, DSA, KDA, mHC | Module 9 |
-| 25–42 min | Case study: Mistral Large 4 | Modules 8, 9 |
-| 42–60 min | Case study: GLM-5.2 → GLM-5.3-Flash | Modules 8, 9 |
-| 60–75 min | Exercise: read an unknown config | everything |
+- explain why sparse MoE models hit the \(\mathcal{O}(T^2)\) attention training
+  wall earlier than dense models, and why MLA fixes decode memory rather than
+  training FLOPs;
+- contrast **DeepSeek Sparse Attention (DSA)** and **chunk-wise Kimi Delta
+  Attention (KDA)** as two ways to break the training attention wall;
+- compute per-token KV-cache bytes, decode HBM read traffic, fixed recurrent
+  state, and the cache–state crossover from a real `config.json`;
+- identify the **next bottleneck** each optimization exposes (the
+  \(\mathcal{O}(T)\) indexer scan in Mistral Large 4; the fixed FP32 state floor
+  and lossy recall in GLM-5.3-Flash).
 
 ---
 
-## 1. Where the cost goes at a million tokens
+## 1. Open two real configs & name the two walls
 
-For one decode step of one request at cached length \(T\), the bytes read are
-roughly
+If you open the published `config.json` of **Mistral Large 4** or
+**GLM-5.3-Flash**, half the attention fields did not exist in GPT-2 (Module 1):
+
+| Field (`config.json`) | Mistral Large 4 (1T / 52B) | GLM-5.3-Flash (320B / 18B) |
+| --- | --- | --- |
+| `hidden_size`, `num_hidden_layers` | 6144, 72 | 4096, 45 |
+| `max_position_embeddings` | 1,048,576 (\(2^{20}\)) | 1,048,576 (\(2^{20}\)) |
+| Attention layer pattern | 72 × MLA + DSA | 34 × KDA + 11 × MLA + DSA (`KKKD`) |
+| `kv_lora_rank` / `qk_rope_head_dim` | 512 / 64 (1 in 4 layers NoPE) | 512 / 0 (all 11 layers NoPE) |
+| Indexer (`index_n_heads`, `dim`, `topk`) | 32, 128, 2048 · 44 `full`, 28 `shared` | 32, 128, 2048 · 11 `full`, pooled ×4 |
+| Cross-layer KV sharing | 9 late NoPE layers read layer 35 | none |
+| Linear state (KDA) | — | 64 heads × \(128\times128\) (FP32) |
+| MoE (routed / active / shared) | 128 / 4 / 1 (\(d_{ff}=6144\)) | 288 / 8 / 1 (\(d_{ff}=2048\)) |
+
+<figure markdown="span">
+  ![Layer-by-layer attention pattern for Mistral Large 4 and GLM-5.3-Flash. Mistral Large 4 has 72 MLA+DSA layers, 44 with their own indexer and 9 late layers reusing layer 35's KV cache. GLM-5.3-Flash alternates three KDA recurrent layers and one MLA+DSA layer.](../assets/figures/frontier-layer-patterns.svg){ loading=lazy }
+  <figcaption>Layer patterns read directly from each model's <code>config.json</code>.</figcaption>
+</figure>
+
+Why do both configs look so different from a standard Transformer? Because MoE
+already decoupled parameter capacity from MLP FLOPs, leaving **two walls** at
+\(T = 2^{20}\):
+
+1. **The training wall (compute, Modules 4 & 8).** In Mistral Large 4, five
+   active SwiGLU experts (4 routed + 1 shared) cost a fixed
+   \(2\times 5\times 3\times 6144^2 \approx 1.13\text{ GFLOPs}\) per token per
+   layer in forward. Dense causal attention grows linearly per token
+   (\(\mathcal{O}(T^2)\) over the sequence): it overtakes the entire active MoE
+   MLP around **\(T \approx 55\text{k}\)** and reaches **\(21.5\text{ GFLOPs}\)**
+   (\(19\times\) the MLP) at \(T = 1\text{M}\).
+2. **The inference wall (memory & bandwidth, Module 9).** For one decode step of
+   one request at cached length \(T\), the bytes read from HBM are roughly
 
 \[
 \underbrace{\frac{\text{weights}_{\text{active}}}{B_{\text{eff}}}}_{\text{amortized over the batch}}
 \;+\;
 \underbrace{L_{\text{attn}}\;T\;e\;b}_{\text{KV cache, per request}}
 \;+\;
-\underbrace{\text{state}}_{\text{per request}} ,
+\underbrace{\text{state}}_{\text{fixed, per request}} ,
 \]
 
-with \(e\) elements cached per token and layer (Module 9). Batching amortizes
-the first term. With MoE it amortizes only partly, because different tokens
-select different experts. The cache term grows with \(T\) and belongs to a
-single request. At the full window \(T=2^{20}=1{,}048{,}576\), a 7B-scale GQA model with 32 layers, 8 KV heads
-of width 128 and BF16 needs 128 KiB per token, i.e. 128 GiB for one request.
-
-Prefill has the matching problem in compute: dense causal attention does
-\(\mathcal{O}(T^2)\) work per layer.
-
-Frontier designs attack the per-request terms in two ways:
-
-1. **Make every attention layer cheaper.** Store less per token (MLA), and
-   attend to a selected subset of positions instead of all of them (DSA).
-   Mistral Large 4 takes this route.
-2. **Replace most attention layers with a fixed-size recurrent state.** Keep a
-   few attention layers for exact retrieval. GLM-5.3-Flash takes this route
-   (and also makes its remaining attention layers sparse).
-
-<figure markdown="span">
-  ![Layer-by-layer attention type for GLM-5.2, Mistral Large 4 and GLM-5.3-Flash. GLM-5.2 has 78 MLA layers with an indexer in one of every four. Mistral Large 4 has 72 MLA layers, 44 with their own indexer and 9 that reuse the KV cache of layer 35. GLM-5.3-Flash alternates three KDA layers and one MLA layer.](../assets/figures/frontier-layer-patterns.svg){ loading=lazy }
-  <figcaption>Layer patterns read from each model's <code>config.json</code>.</figcaption>
-</figure>
+with \(e\) elements cached per token and layer. Batching amortizes active
+weights (partly under MoE), while the cache belongs to **one** request. Even a
+7B-scale GQA-8 model (32 layers, 8 KV heads of width 128, BF16) needs
+128 KiB/token—**128 GiB for a single 1M-token request**.
 
 <div class="formula-highlight" markdown>
 
-<span style="font-size: 1.3em; font-weight: 700;">Read the architecture through its costs: what is computed, stored and communicated?</span>
+<span style="font-size: 1.3em; font-weight: 700;">Two walls at 1M tokens: quadratic attention in training, per-request state in decode. Every fix moves the bottleneck.</span>
 
 </div>
 
-## 2. Four mechanisms
+---
 
-### MLA, and MLA without RoPE
+## 2. Bottleneck 1 — Training: breaking \(\mathcal{O}(T^2)\) attention
 
-Module 9 introduced multi-head latent attention: cache one latent
-\(c_t\in\mathbb{R}^{d_c}\) per token and layer, plus a small positional key of
-width \(d_R\). All three models in this session use \(d_c=512\).
+<figure markdown="span">
+  ![Left: forward GFLOPs per token per layer vs context length from 4k to 1M for Mistral Large 4 shapes. Dense attention crosses the active MoE MLP at ~55k and reaches 19x MLP at 1M, while DSA stays much lower and KDA stays flat. Right: DSA scans in FP8 then attends to top-2048; KDA splits sequences into parallel GEMM chunks linked by a fixed state.](../assets/figures/frontier-training-flops.svg){ loading=lazy }
+  <figcaption>Left: why sparse MoE makes dense attention dominate training early. Right: the two routes used by Mistral Large 4 and GLM-5.3-Flash.</figcaption>
+</figure>
 
-- Mistral Large 4 and GLM-5.2 keep the decoupled RoPE key, \(d_R=64\), so a
-  layer caches \(576\) elements per token.
-- GLM-5.3-Flash sets `qk_rope_head_dim = 0`: its MLA layers are **NoPE** and
-  cache only the \(512\)-wide latent. Order information comes from the
-  recurrent layers around them, which see tokens in sequence. Kimi Linear made
-  the same choice.
-- Mistral Large 4 uses NoPE in one layer in four (`no_rope_layer_interval: 4`).
-  The other layers use YaRN-scaled RoPE, which Mistral calls LeRoPE because it
-  adds a learned scale per frequency.
+### First, why MLA alone does not fix training
 
-### DeepSeek Sparse Attention (DSA)
+Module 9 introduced multi-head latent attention (MLA), which caches one compact
+latent \(c_t\in\mathbb{R}^{d_c}\) (\(d_c=512\)) per token and layer. During
+**decode**, MLA folds \(W^{UK}\) into the query and reads only \(c_t\) from HBM.
+During **training** (and prefill), however, folding \(W^{UK}\) would widen the
+attention dot product from \(d_h\) to \(d_c=512\), *increasing* FLOPs. Training
+therefore expands \(c_t \to K, V\) and runs standard FlashAttention—which is
+still \(\mathcal{O}(T^2)\). MLA solves the **inference** cache wall; breaking
+the **training** wall requires changing which positions attend to which.
 
-[DeepSeek-V3.2](https://arxiv.org/abs/2512.02556) added a **lightning
-indexer** in front of MLA. For query position \(t\) and each earlier position
-\(s\), a few small indexer heads give a relevance score
+### Route 1 — DeepSeek Sparse Attention (DSA): scan cheaply, attend to top-\(k\)
+
+Introduced in [DeepSeek-V3.2](https://arxiv.org/abs/2512.02556) and used in all
+72 layers of **Mistral Large 4** (plus the 11 attention layers of
+**GLM-5.3-Flash**), DSA puts a lightweight **lightning indexer** in front of
+MLA. For query position \(t\) and each earlier position \(s\), \(H^I\) small
+indexer heads score relevance:
 
 \[
 I_{t,s}=\sum_{j=1}^{H^I} w_{t,j}\,\operatorname{ReLU}\!\left(q^{I}_{t,j}\cdot k^{I}_{s}\right),
-\]
-
-and MLA attends only to the top-\(k\) positions:
-
-\[
+\qquad
 \mathcal{S}_t=\operatorname{top-}k_s\;I_{t,s},
 \qquad
 o_t=\operatorname{Attn}\!\big(q_t,\{c_s: s\in\mathcal{S}_t\}\big).
 \]
 
-All three DSA models here use \(H^I=32\) indexer heads of width 128 and
-\(k=2048\).
+Both models use \(H^I=32\) indexer heads of width \(128\) and \(k=2048\).
 
-| Cost | Dense MLA | MLA + DSA |
-| --- | --- | --- |
-| Core attention per query | \(\mathcal{O}(T)\) | \(\mathcal{O}(k)\) |
-| Indexer per query | — | \(\mathcal{O}(T)\), but cheap per pair |
-| Prefill, per layer | \(\mathcal{O}(T^2)\) | \(\mathcal{O}(Tk)\) attention + \(\mathcal{O}(T^2)\) indexer |
-| Extra cache per token | — | one indexer key (128 values) |
+- **Core attention caps at \(\mathcal{O}(Tk)\).** For any sequence beyond 2k
+  tokens, full MLA attention stays flat at about \(0.084\text{ GFLOPs}\)/token
+  per layer in Mistral Large 4.
+- **Why the remaining \(\mathcal{O}(T^2)\) indexer still wins:** an indexer pair
+  does only \(32\times 128 \approx 4\text{k}\) multiply–adds—about **\(5\times\)
+  fewer FLOPs** than unabsorbed training FlashAttention (and **~\(17\times\)
+  fewer** than absorbed decode MLA)—and runs in **FP8**. Sharing the indexer
+  across 28 of Mistral Large 4's 72 layers lowers the average indexer cost
+  further to ~\(2.7\text{ GFLOPs}\)/token in FP8 at 1M.
 
-The indexer is still quadratic over a whole sequence. What makes DSA pay is the
-cost of one query–key pair. With weight absorption, a Mistral Large 4 MLA head
-does about \(576+512=1088\) multiply–adds per pair, and 64 heads give about
-\(70\)k. The indexer does \(32\times128\approx4\)k, often in FP8. That is about
-17 times less work per pair, applied to all \(T\) positions, while full
-attention is applied to only \(k\) of them.
+!!! warning "DSA is trained in, not toggled on"
+    In DeepSeek-V3.2, a dense warmup first trains the indexer to match dense
+    attention distributions, and then the full model continues training with
+    top-\(k\) selection. Switching on top-\(k\) pruning in an arbitrary dense
+    checkpoint breaks quality.
 
-!!! warning "DSA is trained in"
-    In DeepSeek-V3.2, the indexer is first trained to match the dense attention
-    distribution, and then the model continues training with sparse selection.
-    As with MLA, top-\(k\) selection cannot be switched on in an arbitrary
-    pretrained model without that training.
+### Route 2 — Kimi Delta Attention (KDA): linear \(\mathcal{O}(T)\) chunked training
 
-### Kimi Delta Attention (KDA)
-
-[Kimi Linear](https://arxiv.org/abs/2510.26692) replaces softmax attention in
-most layers with a gated delta-rule recurrence. Each head keeps a matrix state
-\(S_t\in\mathbb{R}^{d_k\times d_v}\):
+Introduced in [Kimi Linear](https://arxiv.org/abs/2510.26692) and used in 34 of
+**GLM-5.3-Flash**'s 45 layers (three of every four), KDA replaces softmax
+attention with a gated delta-rule recurrence maintaining one matrix state
+\(S_t\in\mathbb{R}^{d_k\times d_v}\) per head:
 
 \[
 S_t=\big(I-\beta_t\,k_tk_t^{\top}\big)\operatorname{Diag}(\alpha_t)\,S_{t-1}
@@ -165,284 +167,289 @@ S_t=\big(I-\beta_t\,k_tk_t^{\top}\big)\operatorname{Diag}(\alpha_t)\,S_{t-1}
 o_t=S_t^{\top}q_t .
 \]
 
-- \(\alpha_t\in(0,1)^{d_k}\) is a forget gate **per channel**. Gated DeltaNet
-  uses one scalar per head.
-- \(\beta_t\) is a write strength. The term \((I-\beta_tk_tk_t^{\top})\)
-  erases the value previously stored along \(k_t\) before writing the new one.
-- Training uses chunk-wise parallel kernels, so the recurrence still turns into
-  matrix multiplications.
-
-The state does not grow with \(T\). A KDA layer can only keep what fits in
-\(d_k\times d_v\) numbers per head, however. Exact retrieval of an arbitrary
-old token is what the remaining attention layers are for.
-
-### Manifold-constrained hyper-connections (mHC)
-
-A standard residual stream carries one vector of width \(C\) per token.
-[Hyper-connections](https://arxiv.org/abs/2409.19606) widen it to \(n\)
-parallel streams \(X_l\in\mathbb{R}^{n\times C}\), with learned mixing:
-
-\[
-X_{l+1}=H^{\text{res}}_l X_l+\big(H^{\text{post}}_l\big)^{\top}
-F\!\big(H^{\text{pre}}_l X_l\big).
-\]
-
-The block \(F\) (attention or MLP) still sees one vector of width \(C\).
-[mHC](https://arxiv.org/abs/2512.24880) projects \(H^{\text{res}}\) onto
-doubly stochastic matrices with Sinkhorn iterations. Mixing then cannot amplify
-the signal across depth, which addresses the training instability of
-unconstrained hyper-connections. GLM-5.3-Flash uses \(n=4\) streams
-(`hc_mult`) and 20 Sinkhorn iterations. The authors report about 6.7% extra
-training time at \(n=4\). The residual state each token carries between
-blocks is four times wider. That matters for activation memory (Module 4) and
-for any communication that moves the residual stream.
+- \(\alpha_t\in(0,1)^{d_k}\) is a per-channel forget gate (Gated DeltaNet uses a
+  scalar per head); \(\beta_t\) is a write strength that erases the old value
+  stored along \(k_t\) before writing \(v_t\).
+- **How it stays fast on GPUs during training:** naive RNNs (Module 1) step one
+  token at a time and starve Tensor Cores (Module 4). KDA splits the sequence
+  into fixed chunks: **within each chunk**, updates turn into parallel GEMMs,
+  while **across chunks** only the state \(S\) is passed forward. Training
+  compute is \(\mathcal{O}(T)\)—completely flat per token.
+- **The training & quality trade-off:** Context Parallelism (Module 8) can no
+  longer ring-pass K/V blocks on KDA layers; it must pass recurrent states
+  across ranks. And because a fixed \(d_k\times d_v\) matrix is **lossy
+  memory**, GLM-5.3-Flash keeps **11 sparse MLA layers** (one in four) for exact
+  retrieval of arbitrary past tokens.
 
 ---
 
-## 3. Case study: Mistral Large 4 — sparse attention everywhere
+## 3. Bottleneck 2 — Inference: per-request decode memory & traffic
 
-| Field (`text_config`) | Value | Reading |
-| --- | --- | --- |
-| `hidden_size`, `num_hidden_layers` | 6144, 72 | |
-| `num_attention_heads` | 64 | MLA, no query compression |
-| `kv_lora_rank`, `qk_rope_head_dim` | 512, 64 | 576 cached elements per layer |
-| `index_n_heads`, `index_head_dim`, `index_topk` | 32, 128, 2048 | DSA in all 72 layers |
-| `indexer_types` | 44 `full`, 28 `shared` | 28 layers reuse the previous indexer's top-\(k\) |
-| `kv_source_layers` | 63 distinct sources | layers 39, 43, …, 71 read layer 35's latent |
-| `no_rope_layers` | 18 NoPE, 54 RoPE | one layer in four is NoPE |
-| `n_routed_experts`, `num_experts_per_tok`, `n_shared_experts` | 128, 4, 1 | softmax router; layer 0 dense |
-| `moe_intermediate_size` | 6144 | each expert ≈ 113M parameters |
-| `final_logit_softcapping` | 30 | |
-| `vocab_size`, `max_position_embeddings` | 204,800, 1,048,576 | |
+<figure markdown="span">
+  ![Left: log-log chart of per-request memory vs context length from 1k to 1M comparing 7B GQA-8, Mistral Large 4, and GLM-5.3-Flash, highlighting the 136 MiB fixed floor and ~11k state-equals-cache crossover. Right: linear bar chart of decode reads per token at 1M showing dense MLA at 76.1 GB, Mistral Large 4's indexer scan dropping from 10.0 GB to 6.1 GB with sharing while sparse attention is only 0.17 GB, and GLM-5.3-Flash at 0.41 GB + 0.14 GB state.](../assets/figures/frontier-inference-tradeoff.svg){ loading=lazy }
+  <figcaption>Left: cache vs. fixed-state memory crossover. Right: how DSA shifts Mistral Large 4's decode traffic from attention onto the indexer scan.</figcaption>
+</figure>
 
-Counting from these fields gives about 1.05T total parameters and about 52B
-active per token (about 50B without embeddings and output layer), which
-matches the published 1T-A52B.
+### Common foundation: MLA with and without RoPE
 
-**Two different kinds of sharing.**
+At decode time, HBM bandwidth dominates. Both architectures therefore run MLA
+with **weight absorption** (Module 9), streaming only the compressed latent
+\(c_t\) (\(d_c=512\)) plus any decoupled positional key \(k_t^R\):
 
-- *Indexer sharing* reuses the **selection**. A `shared` layer attends to the
-  same 2,048 positions as the most recent `full` layer, but with its own
-  queries over its own cached latents. This saves the \(\mathcal{O}(T)\)
-  indexer scan, and the indexer key cache, in 28 layers.
-- *KV sharing* reuses the **cache**. The nine NoPE layers after layer 35 write
-  no latent of their own and attend over layer 35's cache, which is also NoPE.
-  Each of these layers keeps its own indexer.
+| Layer type | \(d_c\) | \(d_R\) | Cached elements |
+| --- | ---: | ---: | ---: |
+| Mistral Large 4, RoPE layers (54 of 72) | 512 | 64 | 576 |
+| Mistral Large 4, NoPE layers (18 of 72, 1 in 4) | 512 | 0 | 512 *(padded to 576 in uniform pages)* |
+| GLM-5.3-Flash, all 11 MLA layers (NoPE) | 512 | 0 | 512 |
 
-**Cache per token.** Use BF16 latents and the FP8 indexer key used by vLLM's
-DSA cache (128 bytes and a 4-byte scale):
+**Why NoPE works:** when neighboring layers already encode sequence order
+(RoPE layers in Mistral Large 4, or KDA recurrence in GLM-5.3-Flash), attention
+layers need no rotary embeddings—removing \(d_R\) and eliminating RoPE
+extrapolation at 1M tokens.
+
+### Route 1 in decode: Mistral Large 4 — when the indexer becomes the bottleneck
+
+Using BF16 uniform 576-element latent pages (vLLM's layout) and FP8 indexer keys
+(128 B + 4 B scale = 132 B):
 
 \[
-\underbrace{63\times576\times2}_{72{,}576\ \text{B latent}}
-+\underbrace{44\times132}_{5{,}808\ \text{B indexer}}
-=78{,}384\ \text{B}\approx76.5\ \text{KiB per token}.
+\underbrace{63\times 576\times 2}_{72{,}576\ \text{B latent}}
++\underbrace{44\times 132}_{5{,}808\ \text{B indexer}}
+=78{,}384\ \text{B}\approx\mathbf{76.5\ \text{KiB per token}}.
 \]
 
-Without KV sharing the latent alone would be \(72\times1152=82{,}944\) B. With
-an FP8 latent cache, vLLM reports 47,136 B per token. One request at
-\(T=2^{20}\) still holds about 77 GiB in BF16. MLA, DSA and sharing reduce the
-cache by constant factors. They do not stop it growing with \(T\).
+*(Packing the 9 KV-owning NoPE layers unpadded at 512 elements saves only
+1.1 KiB/token, or 1.5%; with an FP8 latent cache, vLLM reports 47,136 B/token.)*
+At \(T=2^{20}\), one request still occupies **76.5 GiB** in BF16—MLA and sharing
+shrink the constant factor, not the \(\mathcal{O}(T)\) growth.
 
-**What remains at long context.** Per decode step and request at
-\(T=2^{20}\):
+Now check **decode HBM traffic per token** for one request at \(T = 2^{20}\):
 
-- sparse attention reads about \(63\times2048\times1152\approx0.15\) GB of
-  latents;
-- the 44 indexers scan about \(44\times2^{20}\times132\approx6.1\) GB of keys.
+| Term (per request, \(T=2^{20}\)) | Bytes read | What it tells us |
+| --- | ---: | --- |
+| Dense MLA without DSA (63 latent tables) | 76.1 GB | Intractable per token |
+| Sparse MLA attention (\(72\times 2048\times 1152\)) | **0.17 GB** | DSA crushes attention reads |
+| Indexer scan if all 72 layers owned one | 10.0 GB | **New dominant per-request term** |
+| Indexer scan with 44 owned (28 `shared`) | **6.1 GB** | What `indexer_types: shared` cuts |
+| Active weights (FP8), shared across the batch | ~52 GB | Amortized by batching |
 
-Weights (about 52 GB of active FP8 weights) are shared across the batch, but
-the indexer scan belongs to each request. At long context the indexer becomes
-the dominant per-request decode traffic, and this is the term that indexer
-sharing reduces.
+This explains **both** sharing fields in Mistral Large 4's `config.json`:
 
-**MoE shape.** Each token goes to 4 large experts plus one shared expert.
-Compared with fine-grained designs, this means fewer, larger expert GEMMs and
-less dispatch traffic per FLOP (see the comparison in §5).
+- **Indexer sharing (`indexer_types`, 28 `shared` layers)** reuses the
+  **top-2048 selection** of the previous `full` layer (while keeping its own
+  queries and latents). It directly attacks the dominant **indexer scan**,
+  cutting it from 10.0 GB to 6.1 GB and saving 28 layers of indexer keys.
+- **Cross-layer KV sharing (`kv_source_layers`)** reuses the **cache** itself:
+  nine late NoPE layers (39, 43, …, 71) write no latent and attend over layer
+  35's cache (also NoPE), cutting latent memory by 12.5% independently of
+  indexer sharing.
 
-## 4. Case study: GLM-5.2 → GLM-5.3-Flash — the super hybrid
+??? info "Optional depth: How Mistral Large 4 almost wasn't a DSA model (the checkpoint surgery)"
+    Mistral Large 4 did **not** begin pretraining as a DSA architecture. Its
+    [technical report](https://www.alphaxiv.org/abs/2611.mistral-large-4)
+    documents how an early efficiency stack failed on agentic tasks—and how
+    **checkpoint surgery** produced the exact quirks visible in `config.json`:
 
-GLM-5.2 is already a DSA model. GLM-5.3-Flash keeps its MoE recipe, shrinks it,
-and replaces three of every four attention layers with KDA.
+    1. **The original 16× KV-compression stack (no DSA).** To shrink KV cache
+       by \(16\times\) over full attention, pretraining started with three
+       stacked tricks: **3:1 Sliding Window Attention (SWA)** (512-token window,
+       RoPE) alternating with NoPE global layers; **Cross-Layer Attention
+       sharing (CLA)** (every second global layer reused the previous global
+       layer's KV); and **YOCO** (second-half global layers 39, 43, …, 71
+       reused the halfway anchor at **layer 35**, also giving \(1.7\times\)
+       faster two-stage prefill at 1M).
+    2. **The hidden "agentic penalty."** Pretraining perplexity and MMLU Redux
+       looked completely normal. Only intermediate SFT cooldowns on long-horizon
+       agentic benchmarks (**SWE-bench Verified**, **BrowseComp**) exposed a
+       sharp regression: SWE-bench fell progressively from full attention →
+       SWA → CLA, even at identical validation perplexity.
+    3. **Model surgery on the end-of-Phase-1 checkpoint.** Rather than
+       restarting 1T pretraining from scratch, Mistral modified the checkpoint
+       before Phase 2 (then trained for ~2/3 of Phase 2 + midtraining):
+       - **Removed SWA:** opened all 512-token windows to full context, adding
+         learnable frequencies (**LeRoPE**) and per-head query scaling
+         (**SSMax**). Probes at 32k later confirmed converted layers placed
+         ~55% of attention mass past 512 tokens (vs. 67% for native global
+         layers).
+       - **Removed CLA:** copied KV-producer weights from the adjacent global
+         layer so those layers gained independent KV caches.
+       - **Kept YOCO (layer 35 → 39, 43, …, 71):** removing YOCO across half the
+         network disrupted loss far more and scored *worse* under the available
+         recovery budget (\(8\times 10^{23}\) FLOPs test)—which is why those
+         exact 9 layers still read layer 35's KV in the shipped config.
+    4. **Retrofitting DSA—and why indexer sharing starts at L16.** Undoing SWA
+       and CLA restored agentic quality but gave up the \(16\times\) efficiency
+       win. Mistral therefore adapted the converted full-attention checkpoint to
+       **DSA** (\(k=2048\)) in two stages: **Stage 1** (~15.1B tokens, frozen
+       main model, KL-distilling the indexers) and **Stage 2** (~198B tokens,
+       joint sparse training with LM + auxiliary KL loss). Cross-layer analysis
+       showed that the **former SWA layers** inside each 3-layer group from
+       **layer 16 onward** still had highly similar attention patterns—so each
+       group shares a single indexer (the 28 `shared` layers in `config.json`).
 
-| Field | GLM-5.2 | GLM-5.3-Flash |
-| --- | --- | --- |
-| Parameters (total / active) | 744B / 40B | 320B / 18B |
-| `hidden_size` | 6144 | 4096 |
-| Layers | 78 (+1 MTP) | 45 (+1 MTP) |
-| Attention pattern | 78 × MLA + DSA | 34 × KDA + 11 × MLA + DSA, repeating `KKKD` |
-| `kv_lora_rank` / `qk_rope_head_dim` | 512 / 64 | 512 / 0 (NoPE) |
-| Indexer | 21 `full`, 57 `shared` (IndexShare) | 11 `full`, pooled selection (`index_kpool: 4`) |
-| KDA heads × \(d_k\) × \(d_v\) | — | 64 × 128 × 128, short convolution of width 4 |
-| Experts (routed / active / shared) | 256 / 8 / 1 | 288 / 8 / 1 |
-| `moe_intermediate_size` | 2048 | 2048 |
-| Dense layers before MoE | 3 | 3 |
-| Router | sigmoid, bias-based balancing (`noaux_tc`) | same |
-| Residual | standard | mHC, 4 streams |
-| Vision | — | native ViT encoder (24 layers) |
+    **Course lesson:** language-modeling perplexity can hide long-horizon
+    architectural regressions, and real frontier configs often carry the
+    historical fingerprints of mid-run engineering interventions.
 
-Counting from the GLM-5.3-Flash config gives about 313B, plus about 7B for the
-MTP layer, with about 17–18B active.
+### Route 2 in decode: GLM-5.3-Flash — cache shrinkage vs. fixed-state floor
 
-**Cache and state per request.** Use the same convention as for Mistral Large 4:
-BF16 latent and a 132-byte indexer key. GLM-5.3-Flash caches
+GLM-5.3-Flash keeps MLA+DSA in only 11 of its 45 layers (with NoPE, \(d_R=0\)):
 
 \[
-\underbrace{11\times512\times2}_{11{,}264\ \text{B latent}}
-+\underbrace{11\times132}_{1{,}452\ \text{B indexer}}
-=12{,}716\ \text{B}\approx12.4\ \text{KiB per token},
+\text{growing cache: }\;
+\underbrace{11\times 512\times 2}_{11{,}264\ \text{B}}
++\underbrace{11\times 132}_{1{,}452\ \text{B}}
+=12{,}716\ \text{B}\approx\mathbf{12.4\ \text{KiB per token}},
 \]
 
-against about 90.5 KiB for GLM-5.2. In exchange, every request holds a **fixed**
-KDA state:
+in exchange for a **fixed per-request KDA state** in FP32:
 
 \[
-34\ \text{layers}\times64\times128\times128\times4\ \text{B (FP32)}
-=136\ \text{MiB},
+\text{fixed state: }\;
+34\ \text{layers}\times 64\times 128\times 128\times 4\ \text{B}
+=\mathbf{136\ \text{MiB}} \quad (+\approx 5\ \text{MiB conv cache}).
 \]
 
-plus about 5 MiB of convolution cache. The reference implementation keeps the
-recurrent state in FP32.
+With only 11 indexers, each scoring pools of 4 tokens (`index_kpool: 4`, read
+from the config and Transformers code), the 1M-token decode scan drops to
+\(11\times (2^{20}/4)\times 132 \approx 0.38\text{ GB}\) (+ 0.03 GB sparse
+attention + 0.14 GB KDA state).
 
-| Context \(T\) | Mistral Large 4 | GLM-5.3-Flash (cache + state) |
-| ---: | ---: | ---: |
-| 4k | 0.30 GiB | 0.18 GiB |
-| 32k | 2.4 GiB | 0.52 GiB |
-| 128k | 9.6 GiB | 1.7 GiB |
-| 1M | 76.5 GiB | 12.5 GiB |
+**The crossover.** The fixed state equals the growing cache at
 
-The state equals the cache at \(136\ \text{MiB}/12{,}716\ \text{B}\approx11\)k
-tokens. Below that, GLM-5.3-Flash's per-request memory is mostly fixed state.
-Short-prompt, high-concurrency serving therefore gains much less than the
-million-token headline suggests. That is the workload Module 10 measures.
+\[
+T^{*} = \frac{136\ \text{MiB}}{12{,}716\ \text{B/token}} \approx \mathbf{11\text{k tokens}}.
+\]
 
-**Why keep MLA layers, and why make them sparse.**
+| Context \(T\) | Mistral Large 4 | GLM-5.3-Flash (cache + state) | Ratio |
+| ---: | ---: | ---: | ---: |
+| 4k | 0.30 GiB | 0.18 GiB | \(1.6\times\) |
+| 32k | 2.4 GiB | 0.52 GiB | \(4.6\times\) |
+| 128k | 9.6 GiB | 1.7 GiB | \(5.7\times\) |
+| 1M | 76.5 GiB | 12.5 GiB | \(6.1\times\) |
 
-- The 11 attention layers give exact access to any earlier token. The KDA state
-  is a compressed summary and cannot provide that.
-- These layers are NoPE: the KDA layers already encode order, and a NoPE
-  latent has no RoPE frequencies to extrapolate to a million positions.
-- With only 11 indexers, each scoring pools of 4 tokens, the \(\mathcal{O}(T)\)
-  indexer term is much smaller than in Mistral Large 4. The four-token pooling
-  is an inference from the config and the Transformers code; Z.ai does not
-  describe it.
-
-**What it costs.**
-
-- KDA is lossy memory. Retrieval-heavy long-context evaluations, not perplexity,
-  are the evidence to ask for.
-- There are two kinds of layer to implement, fuse and parallelize. Context
-  parallelism (Module 8) must pass a recurrent state between ranks instead of
-  ring-passing K/V blocks.
-- mHC makes the residual state four times wider.
+Below ~11k tokens, GLM-5.3-Flash's per-request footprint is mostly fixed state:
+short-prompt, high-concurrency chat gains far less than the 1M-token headline
+suggests. How serving engines schedule short vs. long requests under finite GPU
+memory is the focus of **Session 28** ([Module 10](10-serving.md)).
 
 ---
 
-## 5. Side by side
+## 4. Side-by-side synthesis: two bottlenecks, two routes
 
 | | Mistral Large 4 | GLM-5.3-Flash |
 | --- | --- | --- |
-| Main idea | every layer sparse; share selections and caches | most layers recurrent; the rest sparse |
-| Cache per token | ≈76.5 KiB | ≈12.4 KiB + 136 MiB fixed |
-| Per-request long-context traffic | indexer scan, 44 layers | indexer scan, 11 layers (pooled), plus state |
-| Experts | 128, top-4 + 1 shared, \(d_{ff}=6144\) | 288, top-8 + 1 shared, \(d_{ff}=2048\) |
-| Dispatch per token and MoE layer (BF16) | \(4\times6144\times2=48\) KiB | \(8\times4096\times2=64\) KiB |
-| Expert FLOPs per dispatched byte | ≈18k | ≈6k |
-| Position | 3:1 RoPE : NoPE | NoPE attention, order from KDA |
-| Residual | standard | mHC, 4 streams |
+| **Core bet** | Every layer sparse; share selections & caches | 3 of 4 layers recurrent; 1 of 4 sparse |
+| **Training fix** | DSA: \(\mathcal{O}(Tk)\) attn + cheap FP8 indexer (2-stage training) | KDA: \(\mathcal{O}(T)\) chunk-wise GEMMs in 34 layers + DSA in 11 |
+| **Inference fix** | MLA (576 elems) + 28 shared indexers + 9 shared KV layers | NoPE MLA in 11 layers (12.4 KiB/tok) + 4-token pooled indexers |
+| **Next bottleneck exposed** | **6.1 GB** per-request indexer scan & **76.5 GiB** \(\mathcal{O}(T)\) cache at 1M | **136 MiB** fixed state floor (11k crossover), state-passing CP, lossy recall |
+| **What evidence to ask for** | Decode ITL vs. context length up to 1M (is the indexer scan hidden?) | Multi-needle / multi-hop retrieval vs. an all-attention baseline |
 
-The last MoE rows connect to Module 8. Fine-grained experts give more expert
-combinations per token, but they do less compute for each byte sent through
-All-to-All. Overlapping that communication is therefore harder.
+!!! note "Other keys you will see in the full `config.json`"
+    Real frontier configs also tune non-attention bottlenecks—for example,
+    **MoE granularity** (Mistral's 4 large experts vs. GLM's 8 finer experts,
+    trading All-to-All overlap from Module 8 against routing flexibility),
+    **multi-token prediction (`MTP`)** heads (reusable for speculative decoding
+    in Module 10), and **manifold-constrained hyper-connections (`mHC`)** in
+    GLM-5.3-Flash (a 4-stream doubly stochastic residual that improves depth
+    stability at the cost of a \(4\times\) wider residual activation). Those are
+    optional reading in the references below; the two attention bottlenecks
+    above drive the 1M-token story.
 
-## 6. In-class exercise: read an unknown config
+---
 
-The following model is **invented** for the exercise. Treat it like a new
-release.
+## 5. Optional exercise: audit an unseen config
+
+The following model is **invented** for optional practice (in class if time
+permits, or for self-study). Treat it like a fresh open-weight release.
 
 | Field | Value |
 | --- | --- |
 | `hidden_size` | 5120 |
-| `num_hidden_layers` | 48, pattern `GGGM` repeated (G: gated DeltaNet, M: MLA) |
-| MLA | `kv_lora_rank` 512, `qk_rope_head_dim` 64, dense (no indexer) |
-| Linear layers | 40 heads, \(d_k=d_v=128\), FP32 state |
-| MoE | 256 routed experts, top-8, 1 shared, `moe_intermediate_size` 1536 |
-| Dense layers before MoE | 2, `intermediate_size` 12288 |
-| Vocabulary | 160,000, untied input and output embeddings |
-| Attention and recurrent projections | 6.0B parameters in total (given) |
+| `num_hidden_layers` | 48, repeating `GGGM` (`G`: gated DeltaNet, `M`: MLA) |
+| MLA (`M` layers) | `kv_lora_rank` 512, `qk_rope_head_dim` 64, **dense** (no indexer) |
+| Linear (`G` layers) | 40 heads, \(d_k=d_v=128\), FP32 state |
+| Model size (given) | 287B total / 17.8B active (MoE: 256 routed, top-8, +1 shared) |
 
-1. KV-cache bytes per token in BF16.
-2. Recurrent state per request.
-3. The context length at which cache and state are equal, and the per-request
-   total at 128k.
-4. Total and active parameters (SwiGLU experts have \(3\,C\,d_{ff}\)
-   parameters).
-5. Which cost does this design target? What evidence would you ask for before
-   believing that it does not lose quality?
+1. **Training bottleneck:** Why does keeping the 12 `M` layers *dense* (no DSA)
+   hurt long-context training more in this 287B/17.8B MoE than in a 287B dense
+   model—and what changes for Context Parallelism (Module 8) between the `G` and
+   `M` layers?
+2. **Inference cache:** Compute KV-cache bytes per token in BF16 (and compare
+   with an all-MLA 48-layer version).
+3. **Fixed state & crossover:** Compute the fixed FP32 recurrent state per
+   request, the context length where cache equals state, and total per-request
+   memory at \(T=128\text{k}\).
+4. **Evidence:** Which two measurements or evaluations would you ask the authors
+   for before trusting this architecture?
 
 ??? success "One possible answer"
-    1. 12 MLA layers × 576 × 2 B = 13,824 B = 13.5 KiB per token. The same
-       model with MLA in all 48 layers would need 54 KiB.
-    2. 36 × 40 × 128 × 128 × 4 B = 90 MiB.
-    3. 90 MiB / 13.5 KiB ≈ 6.8k tokens. At 128k: 1.69 GiB cache + 0.09 GiB
-       state ≈ 1.8 GiB, against 6.75 GiB for all-MLA.
-    4. One expert: 3 × 5120 × 1536 ≈ 23.6M. MoE layers: 46 × 257 × 23.6M ≈
-       278.9B total; 46 × 9 × 23.6M ≈ 9.8B active. Add dense layers 0.38B,
-       embeddings 1.64B and projections 6.0B: ≈ 287B total, ≈ 17.8B active.
-    5. Per-request memory and bandwidth at long context. Ask for long-context
-       retrieval results (multi-needle, multi-hop) against an all-attention
-       baseline trained the same way, and for measured decode throughput
-       against context length, not only the parameter count.
+    1. Because MoE activates only 17.8B parameters per token, active MLP FLOPs
+       are small; the 12 dense \(\mathcal{O}(T^2)\) MLA layers therefore take a
+       much larger share of training step time at 128k–1M than they would in a
+       287B dense model. For Context Parallelism, the 12 `M` layers use
+       Ring-style K/V block passing while the 36 `G` layers must pass recurrent
+       states sequentially across CP ranks.
+    2. \(12 \times (512 + 64) \times 2\ \text{B} = 13{,}824\ \text{B} = 13.5\ \text{KiB/token}\)
+       (an all-MLA 48-layer model would need \(54\ \text{KiB/token}\)).
+    3. Fixed state: \(36 \times 40 \times 128 \times 128 \times 4\ \text{B} = 90\ \text{MiB}\).
+       Crossover: \(90\ \text{MiB} / 13.5\ \text{KiB} \approx 6.8\text{k tokens}\).
+       At 128k: \(1.69\ \text{GiB}\) cache + \(0.09\ \text{GiB}\) state
+       \(\approx 1.78\ \text{GiB}\) (against \(6.75\ \text{GiB}\) for all-MLA).
+    4. (a) **Quality:** multi-needle and multi-hop long-context retrieval
+       against an all-attention baseline trained on the same tokens (perplexity
+       alone hides lossy-state failures); (b) **Systems:** measured decode ITL
+       and prefill throughput across context length (4k → 128k+), since the 12
+       dense MLA layers still scan \(\mathcal{O}(T)\) latents at decode and
+       \(\mathcal{O}(T^2)\) in prefill.
 
 ## Exit ticket
 
-1. DSA keeps an \(\mathcal{O}(T^2)\) term in prefill. Why is it still worth
-   paying?
-2. What does Mistral Large 4 share in `shared` indexer layers, and what in
-   layers 39, 43, …, 71?
-3. Below roughly what context does GLM-5.3-Flash use **more** per-request
-   memory for KDA state than for its KV cache?
-4. Why can GLM-5.3-Flash's MLA layers be NoPE?
-5. Which of the two models do you expect to be easier to serve with expert
-   parallelism across nodes, and why?
+1. Why does MLA shrink decode KV memory without removing the \(\mathcal{O}(T^2)\)
+   training attention bottleneck?
+2. DSA keeps an \(\mathcal{O}(T^2)\) indexer in training and an
+   \(\mathcal{O}(T)\) indexer scan in decode. Why does it still pay—and how does
+   Mistral Large 4 attack the scan that remains?
+3. How does KDA keep \(\mathcal{O}(T)\) training fast on GPUs, and below what
+   context length does GLM-5.3-Flash spend more memory on fixed state than on KV
+   cache?
+4. Why can GLM-5.3-Flash's 11 MLA layers be NoPE?
 
 ## Expected output
 
-An in-class worksheet for the exercise, and one sentence per design choice
-stating the cost it reduces and the cost it adds. There is no required report.
+There is no required deliverable or report for this session. If you complete the
+optional Model X exercise, write down the four answers above plus one sentence
+per architecture stating the bottleneck it removes and the new bottleneck it
+creates.
 
 ## A note on sources
 
-Architecture fields come from the published `config.json` files. Parameter
-counts and byte counts are computed from them in this module. Cache sizes depend
-on the implementation (latent dtype, indexer key format, paging), so always
-state your convention. Statements about *why* a choice was made are marked
-as interpretation when no source gives a reason.
+Architecture fields come from the published `config.json` files. FLOPs and byte
+counts are computed from them in this module. Cache sizes depend on the serving
+implementation (latent dtype, indexer key format, page padding), so always state
+your convention. Statements about *why* a choice was made are marked as
+interpretation when no primary source gives a reason.
 
 ## References
 
-- [Mistral Large 4 `config.json`](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/blob/main/config.json),
+- [Mistral Large 4 technical report](https://www.alphaxiv.org/abs/2611.mistral-large-4),
+  [`config.json`](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B/blob/main/config.json),
   [Hugging Face release post](https://huggingface.co/blog/mistral-large4) and
   [vLLM day-0 post](https://vllm.ai/blog/2026-10-29-mistral-large-4)
-  — architecture, indexer and KV sharing, cache sizes in production;
+  — SWA/CLA/YOCO checkpoint surgery, two-stage DSA retrofit, indexer and KV sharing, production cache sizes;
 - [GLM-5.3-Flash `config.json`](https://huggingface.co/zai-org/GLM-5.3-Flash/blob/main/config.json),
   [Transformers model page](https://huggingface.co/docs/transformers/en/model_doc/glm5_next) and
-  [GLM-5.2 `config.json`](https://huggingface.co/zai-org/GLM-5.2/blob/main/config.json);
-- [Raschka (2026) — GLM-5.3-Flash architecture notes](https://sebastianraschka.com/blog/2026/glm-5-3-flash-architecture-notes.html)
-  and the [LLM Architecture Gallery](https://sebastianraschka.com/llm-architecture-gallery/)
-  — compact side-by-side summaries of recent models;
-- [GLM-5: from Vibe Coding to Agentic Engineering (2026)](https://arxiv.org/abs/2602.15763)
-  — the GLM-5 family and its adoption of DSA;
+  [Raschka (2026) — GLM-5.3-Flash architecture notes](https://sebastianraschka.com/blog/2026/glm-5-3-flash-architecture-notes.html);
 - [DeepSeek-V3.2 (2025)](https://arxiv.org/abs/2512.02556)
-  — DeepSeek Sparse Attention and the lightning indexer;
-- [Kimi Linear (2025)](https://arxiv.org/abs/2510.26692)
-  — Kimi Delta Attention and a 3:1 hybrid with NoPE MLA;
-- [Gated Delta Networks (2024)](https://arxiv.org/abs/2412.06464)
-  — the gated delta rule that KDA refines;
-- [Hyper-Connections (2024)](https://arxiv.org/abs/2409.19606) and
-  [mHC: Manifold-Constrained Hyper-Connections (2025)](https://arxiv.org/abs/2512.24880)
-  — multi-stream residuals and their doubly stochastic constraint;
+  — DeepSeek Sparse Attention, lightning indexer, and two-stage training;
+- [Kimi Linear (2025)](https://arxiv.org/abs/2510.26692) and
+  [Gated Delta Networks (2024)](https://arxiv.org/abs/2412.06464)
+  — Kimi Delta Attention, chunk-wise parallel training, and 3:1 NoPE MLA hybrids;
 - [DeepSeek-V2 (2024)](https://arxiv.org/abs/2405.04434)
-  — multi-head latent attention, as used in Module 9.
+  — multi-head latent attention (Module 9);
+- *Optional reading on other config fields:*
+  [mHC: Manifold-Constrained Hyper-Connections (2025)](https://arxiv.org/abs/2512.24880),
+  [GLM-5 technical report (2026)](https://arxiv.org/abs/2602.15763).
 
 ---
 

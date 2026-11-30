@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" role="img" aria-labelledby="title desc">
+  <title id="title">Training bottleneck: attention FLOPs vs context length and two efficient attention fixes</title>
+  <desc id="desc">Left: log-log chart of forward GFLOPs per token per layer versus context length from 4k to 1M for Mistral Large 4 shapes. Dense causal attention overtakes the active MoE MLP around 55k tokens and reaches 21.5 GFLOPs at 1M, while DSA stays much lower and KDA remains flat. Right: DSA scans cheaply in FP8 then attends to top-2048, while KDA splits sequences into parallel chunks linked by a fixed state.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="arr-head"/></marker>
+    <marker id="arr-teal" viewBox="0 0 10 8" refX="8.5" refY="4" markerWidth="6" markerHeight="5" orient="auto"><path d="M0 1L8.5 4L0 7z" class="arr-teal-head"/></marker>
+    <style>
+      text{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+      .panel{fill:#f3f7fa;stroke:#d8e2e8;stroke-width:1.5}
+      .card{fill:#ffffff;stroke:#d8e2e8;stroke-width:1.2}
+      .legend-box{fill:#ffffff;fill-opacity:.92;stroke:#d8e2e8;stroke-width:1.1}
+      .title{fill:#10233f;font-size:17px;font-weight:700}
+      .label{fill:#10233f;font-size:14px;font-weight:650}
+      .sub{fill:#526476;font-size:12.5px}
+      .tick{fill:#526476;font-size:11.5px}
+      .axis{stroke:#68798a;stroke-width:1.8}
+      .grid{stroke:#d8e2e8;stroke-width:1;stroke-dasharray:4 4}
+      .coral{stroke:#d4562e;fill:none;stroke-width:3}
+      .coral-fill{fill:#ffede5;stroke:#c16c46;stroke-width:1.4}
+      .coral-bar{fill:#e06a43}
+      .coral-text{fill:#b8481f;font-size:13px;font-weight:700}
+      .navy{stroke:#17406b;fill:none;stroke-width:3}
+      .navy-fill{fill:#dce7f1;stroke:#17406b;stroke-width:1.4}
+      .navy-bar{fill:#17406b}
+      .navy-text{fill:#17406b;font-size:13px;font-weight:700}
+      .teal{stroke:#0e8c8c;fill:none;stroke-width:3}
+      .teal-fill{fill:#e2f4f4;stroke:#007f86;stroke-width:1.4}
+      .teal-bar{fill:#0e8c8c}
+      .teal-bar-soft{fill:#7ac7c7}
+      .teal-text{fill:#0a7274;font-size:13px;font-weight:700}
+      .muted-line{stroke:#68798a;fill:none;stroke-width:2.2;stroke-dasharray:6 5}
+      .ghost-bar{fill:#ffffff;stroke:#c16c46;stroke-width:1.6;stroke-dasharray:4 3}
+      .dot-coral{fill:#d4562e;stroke:#ffffff;stroke-width:2.5}
+      .dot-teal{fill:#0e8c8c;stroke:#ffffff;stroke-width:2.5}
+      .flow{fill:none;stroke:#173452;stroke-width:2;marker-end:url(#arr)}
+      .arr-head{fill:#173452}
+      .flow-teal{fill:none;stroke:#0e8c8c;stroke-width:2.2;marker-end:url(#arr-teal)}
+      .arr-teal-head{fill:#0e8c8c}
+      .bracket{fill:none;stroke:#0e8c8c;stroke-width:1.8}
+      @media(prefers-color-scheme:dark){
+        .panel{fill:#182534;stroke:#2c4052}
+        .card{fill:#101b27;stroke:#2c4052}
+        .legend-box{fill:#101b27;fill-opacity:.92;stroke:#2c4052}
+        .title,.label{fill:#f3f7fa}
+        .sub,.tick{fill:#a8bacb}
+        .axis{stroke:#8ea3b5}
+        .grid{stroke:#283b4d}
+        .coral{stroke:#f08a65}
+        .coral-fill{fill:#493025;stroke:#ed9c78}
+        .coral-bar{fill:#e87a54}
+        .coral-text{fill:#f5a384}
+        .navy{stroke:#7ab3e0}
+        .navy-fill{fill:#203850;stroke:#7ab3e0}
+        .navy-bar{fill:#7ab3e0}
+        .navy-text{fill:#90c4eb}
+        .teal{stroke:#54d2d8}
+        .teal-fill{fill:#173b40;stroke:#54d2d8}
+        .teal-bar{fill:#3bbec4}
+        .teal-bar-soft{fill:#257c82}
+        .teal-text{fill:#54d2d8}
+        .muted-line{stroke:#8ea3b5}
+        .ghost-bar{fill:#182534;stroke:#ed9c78}
+        .dot-coral{fill:#f08a65;stroke:#101b27}
+        .dot-teal{fill:#54d2d8;stroke:#101b27}
+        .flow{stroke:#d5e2ec}
+        .arr-head{fill:#d5e2ec}
+        .flow-teal{stroke:#54d2d8}
+        .arr-teal-head{fill:#54d2d8}
+        .bracket{stroke:#54d2d8}
+      }
+</style>
+  </defs>
+  <!-- Left panel -->
+  <rect class="panel" x="10" y="10" width="538" height="370" rx="12"/>
+  <text class="title" x="30" y="39">Training compute: attention vs. active MoE MLP</text>
+  <text class="sub" x="30" y="57">Forward GFLOPs / token / layer (Mistral Large 4 shapes)</text>
+  <line class="grid" x1="84.0" y1="273.5" x2="520.0" y2="273.5"/>
+  <text class="tick" x="76.0" y="277.5" text-anchor="end">0.1</text>
+  <line class="grid" x1="84.0" y1="196.0" x2="520.0" y2="196.0"/>
+  <text class="tick" x="76.0" y="200.0" text-anchor="end">1</text>
+  <line class="grid" x1="84.0" y1="118.6" x2="520.0" y2="118.6"/>
+  <text class="tick" x="76.0" y="122.6" text-anchor="end">10</text>
+  <line class="grid" x1="84.0" y1="68.0" x2="84.0" y2="314.0"/>
+  <text class="tick" x="84.0" y="332.0" text-anchor="middle">4k</text>
+  <line class="grid" x1="193.0" y1="68.0" x2="193.0" y2="314.0"/>
+  <text class="tick" x="193.0" y="332.0" text-anchor="middle">16k</text>
+  <line class="grid" x1="302.0" y1="68.0" x2="302.0" y2="314.0"/>
+  <text class="tick" x="302.0" y="332.0" text-anchor="middle">64k</text>
+  <line class="grid" x1="411.0" y1="68.0" x2="411.0" y2="314.0"/>
+  <text class="tick" x="411.0" y="332.0" text-anchor="middle">256k</text>
+  <line class="grid" x1="520.0" y1="68.0" x2="520.0" y2="314.0"/>
+  <text class="tick" x="520.0" y="332.0" text-anchor="middle">1M</text>
+  <line class="axis" x1="84.0" y1="314.0" x2="526.0" y2="314.0"/>
+  <line class="axis" x1="84.0" y1="314.0" x2="84.0" y2="64.0"/>
+  <text class="sub" x="302.0" y="362" text-anchor="middle">Context length T (tokens, log scale)</text>
+  <text class="sub" x="30" y="191.0" text-anchor="middle" transform="rotate(-90 30 191.0)">GFLOPs / token / layer</text>
+  <line class="muted-line" x1="84.0" y1="191.9" x2="520.0" y2="191.9"/>
+  <text class="sub" x="92.0" y="183.9">Active MoE MLP (1.1 G)</text>
+  <polyline class="coral" points="84.0,279.4 111.2,267.8 138.5,256.1 165.7,244.4 193.0,232.8 220.2,221.1 247.5,209.5 274.7,197.8 302.0,186.1 329.2,174.5 356.5,162.8 383.7,151.2 411.0,139.5 438.2,127.9 465.5,116.2 492.7,104.5 520.0,92.9"/>
+  <polyline class="navy" points="84.0,275.5 111.2,274.0 138.5,272.1 165.7,269.4 193.0,266.0 220.2,261.7 247.5,256.5 274.7,250.2 302.0,243.0 329.2,234.8 356.5,225.9 383.7,216.3 411.0,206.2 438.2,195.7 465.5,184.8 492.7,173.8 520.0,162.5"/>
+  <line class="teal" x1="84.0" y1="293.6" x2="520.0" y2="293.6"/>
+  <circle class="dot-coral" cx="288.6" cy="191.9" r="5.5"/>
+  <text class="coral-text" x="282.6" y="210.9">~55k crossover</text>
+  <rect class="legend-box" x="94" y="74" width="234" height="74" rx="8"/>
+  <line class="coral" x1="106" y1="92" x2="128" y2="92"/>
+  <text class="coral-text" x="136" y="96">Dense attn (21.5 G at 1M)</text>
+  <line class="navy" x1="106" y1="113" x2="128" y2="113"/>
+  <text class="navy-text" x="136" y="117">DSA · top-2048 + FP8 idx</text>
+  <line class="teal" x1="106" y1="134" x2="128" y2="134"/>
+  <text class="teal-text" x="136" y="138">KDA · chunked O(1)/tok</text>
+  <text class="coral-text" x="518.0" y="83.8" text-anchor="end">19× MLP</text>
+  <text class="navy-text" x="518.0" y="152.5" text-anchor="end">2.7 G (FP8)</text>
+  <!-- Right panel -->
+  <rect class="panel" x="562" y="10" width="388" height="370" rx="12"/>
+  <text class="title" x="582" y="39">Two ways to keep GPUs fast</text>
+  <!-- Card 1: DSA -->
+  <rect class="card" x="580" y="58" width="352" height="142" rx="10"/>
+  <text class="coral-text" x="596" y="82">Route 1 · DSA (Mistral Large 4)</text>
+  <rect class="navy-fill" x="594" y="98" width="58" height="44" rx="6"/>
+  <text class="label" x="623" y="125" text-anchor="middle">q<tspan dy="3" font-size="11">t</tspan></text>
+  <rect class="coral-fill" x="674" y="98" width="110" height="44" rx="6"/>
+  <text class="label" x="729" y="117" text-anchor="middle">FP8 indexer</text>
+  <text class="tick" x="729" y="134" text-anchor="middle">all T → top-2048</text>
+  <rect class="navy-fill" x="808" y="98" width="110" height="44" rx="6"/>
+  <text class="label" x="863" y="117" text-anchor="middle">MLA attn</text>
+  <text class="tick" x="863" y="134" text-anchor="middle">O(k) only</text>
+  <path class="flow" d="M652 120 L669 120"/>
+  <path class="flow" d="M784 120 L803 120"/>
+  <text class="sub" x="596" y="172">Core attn O(Tk); indexer ~17× cheaper/pair</text>
+  <text class="tick" x="596" y="189">Trained in 2 stages: dense warmup → sparse</text>
+  <!-- Card 2: KDA -->
+  <rect class="card" x="580" y="216" width="352" height="148" rx="10"/>
+  <text class="teal-text" x="596" y="240">Route 2 · KDA (GLM-5.3-Flash, 3 in 4)</text>
+  <rect class="teal-fill" x="596" y="258" width="84" height="44" rx="6"/>
+  <text class="label" x="638" y="277" text-anchor="middle">Chunk 1</text>
+  <text class="tick" x="638" y="294" text-anchor="middle">GEMMs</text>
+  <rect class="teal-fill" x="714" y="258" width="84" height="44" rx="6"/>
+  <text class="label" x="756" y="277" text-anchor="middle">Chunk 2</text>
+  <text class="tick" x="756" y="294" text-anchor="middle">GEMMs</text>
+  <rect class="teal-fill" x="832" y="258" width="84" height="44" rx="6"/>
+  <text class="label" x="874" y="277" text-anchor="middle">Chunk 3</text>
+  <text class="tick" x="874" y="294" text-anchor="middle">GEMMs</text>
+  <path class="flow-teal" d="M680 280 L709 280"/>
+  <path class="flow-teal" d="M798 280 L827 280"/>
+  <text class="teal-text" x="696" y="271" text-anchor="middle" font-size="11">S</text>
+  <text class="teal-text" x="814" y="271" text-anchor="middle" font-size="11">S</text>
+  <text class="sub" x="596" y="332">O(T) training: parallel GEMMs per chunk</text>
+  <text class="tick" x="596" y="349">Fixed state S (d<tspan dy="3" font-size="9.5">k</tspan><tspan dy="-3"> × d</tspan><tspan dy="3" font-size="9.5">v</tspan><tspan dy="-3">) passed across chunks</tspan></text>
+</svg>
