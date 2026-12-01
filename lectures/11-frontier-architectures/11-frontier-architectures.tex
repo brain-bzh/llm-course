@@ -7,9 +7,9 @@
 
 % 2-row layer-pattern strip from published config.json files (Mistral Large 4 & GLM-5.3-Flash)
 \newcommand{\layertile}[4]{% x-index, y, fill, draw
-  \filldraw[fill=#3,draw=#4,line width=.35pt] (2.25+#1*.122,#2) rectangle ++(.095,.48);}
+\filldraw[fill=#3,draw=#4,line width=.35pt] (2.25+#1*.122,#2) rectangle ++(.095,.48);}
 \newcommand{\indexdot}[2]{% x-index, y
-  \fill[themeink] (2.25+#1*.122+.0475,#2-.12) circle (.03);}
+\fill[themeink] (2.25+#1*.122+.0475,#2-.12) circle (.03);}
 \newcommand{\layerpatterns}{%
   \begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\scriptsize}]
     % Mistral Large 4: 72 MLA+DSA layers, 44 own indexer, 9 late NoPE read layer 35
@@ -17,7 +17,7 @@
     \node[anchor=east,font=\scriptsize,text=inkmuted] at (2.12,1.08) {72 layers};
     \foreach \i in {0,...,71}{\layertile{\i}{.98}{leafredbg}{leafreddraw}}
     \foreach \i in {39,43,47,51,55,59,63,67,71}{%
-      \filldraw[fill=white,draw=leafreddraw,densely dashed,line width=.45pt] (2.25+\i*.122,.98) rectangle ++(.095,.48);}
+    \filldraw[fill=white,draw=leafreddraw,densely dashed,line width=.45pt] (2.25+\i*.122,.98) rectangle ++(.095,.48);}
     \foreach \i in {0,...,16,19,20,23,24,27,28,31,32,35,36,39,40,43,44,47,48,51,52,55,56,59,60,63,64,67,68,71}{\indexdot{\i}{.98}}
     \node[font=\tiny\bfseries,text=themeink] at (2.25+35*.122+.0475,1.62) {L35};
     % GLM-5.3-Flash: 34 KDA + 11 MLA+DSA (KKKD)
@@ -32,7 +32,7 @@
       \filldraw[fill=white,draw=leafreddraw,densely dashed] (5.3,0) rectangle ++(.14,.30); \node[anchor=west] at (5.52,.15) {reuses L35 KV};
       \fill[themeink] (8.05,.15) circle (.045); \node[anchor=west] at (8.18,.15) {owns indexer};
     \end{scope}
-  \end{tikzpicture}}
+\end{tikzpicture}}
 
 \begin{document}
 \makelecturetitle
@@ -165,25 +165,42 @@
     \node[anchor=south east,font=\scriptsize\bfseries,text=accentdark] at (7.55,0.38) {KDA · chunked $\mathcal{O}(1)$/tok};
   \end{tikzpicture}
   \par\vspace{4pt}
-  \small Forward FLOPs/token/layer for Mistral Large 4 shapes ($d=6144$, 5 active experts).
+  \small Forward FLOPs/token/layer for Mistral Large 4 shapes \\
+  \small ($d=6144$, 5 active experts).
 \end{frame}
 
 \begin{frame}{Why MLA fixes decode, not training}
+  % Compact visual reminder of MLA (matching Module 9 notation)
+  \centering
+  \begin{tikzpicture}[scale=.86,transform shape,every node/.style={font=\scriptsize,align=center},
+      inp/.style={draw=leafreddraw,fill=leafredbg,rounded corners=2.5pt,minimum width=1.15cm,minimum height=.68cm},
+      proj/.style={draw=themebluedraw,fill=themebluebg,rounded corners=2.5pt,minimum width=1.25cm,minimum height=.64cm},
+      cache/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=2.5pt,minimum width=2.35cm,minimum height=.72cm,thick},
+      ghost/.style={draw=neutrallight,dashed,rounded corners=2.5pt,minimum width=2.45cm,minimum height=.68cm,text=inkmuted},
+    arr/.style={-{Stealth[length=4pt]},thick,themeink}]
+    \node[inp]   (x)  at (0,0)    {$x_t$\\$d=6144$};
+    \node[proj]  (d)  at (1.95,0) {$W^{DKV}$};
+    \node[cache] (c)  at (4.55,0) {\textbf{latent $c_t$}\\cached ($d_c{=}512$)};
+    \node[proj]  (u)  at (7.25,0) {$W^{UK}, W^{UV}$};
+    \node[ghost] (kv) at (10.0,0) {64 heads $K,V$\\($d_h{=}128$, uncached)};
+    \draw[arr] (x)--(d); \draw[arr] (d)--(c);
+    \draw[arr,neutrallight] (c)--(u); \draw[arr,neutrallight] (u)--(kv);
+    \node[font=\tiny\bfseries,text=accentdark] at (4.55,-.62) {Recap M9: store 1 tiny latent (+ optional $k^R_t$) instead of $2H d_h$};
+  \end{tikzpicture}
+  \par\vspace{6pt}
   \begin{columns}[t]
     \begin{column}{0.48\linewidth}
       \begin{block}{Decode (bandwidth-bound)}
-        \small
-        Absorb $W^{UK}$ into $Q$.\par\vspace{6pt}
-        Stream only latent $c_t$ ($d_c=512$) from HBM.\par\vspace{6pt}
-        \textbf{Wins:} big KV-cache reduction.
+        \footnotesize
+        Absorb $W^{UK}$ into $Q$: score $(qW^{UK\top})\cdot c_j$ directly.\par\vspace{4pt}
+        Stream only $c_t$ (512) from HBM $\Rightarrow$ \textbf{huge KV win.}
       \end{block}
     \end{column}
     \begin{column}{0.48\linewidth}
       \begin{alertblock}{Training (compute-bound)}
-        \small
-        Absorbing widens dot products from $d_h$ to $512$ $\Rightarrow$ \emph{more} FLOPs.\par\vspace{6pt}
-        Instead, expand $c_t\to K,V$ and run standard FlashAttention.\par\vspace{6pt}
-        \textbf{Still $\mathcal{O}(T^2)$.}
+        \footnotesize
+        Absorbing widens dot products ($128\to512$) $\Rightarrow$ \emph{more} FLOPs.\par\vspace{4pt}
+        Expand $c_t\to K,V$ for FlashAttention $\Rightarrow$ \textbf{still $\mathcal{O}(T^2)$.}
       \end{alertblock}
     \end{column}
   \end{columns}
@@ -194,8 +211,8 @@
 \begin{frame}{Training Route 1: DeepSeek Sparse Attention (DSA)}
   \centering
   \begin{tikzpicture}[scale=.86,transform shape,every node/.style={font=\scriptsize,align=center},
-    box/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=.78cm,minimum width=1.95cm},
-    cheap/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=.78cm,minimum width=2.25cm},
+      box/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=.78cm,minimum width=1.95cm},
+      cheap/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=.78cm,minimum width=2.25cm},
     arr/.style={-{Stealth[length=4pt]},thick}]
     \node[box] (q) at (0,0) {query $t$};
     \node[cheap] (idx) at (3.0,0) {FP8 indexer\\all $T$ positions};
@@ -221,7 +238,7 @@
 \begin{frame}{Training Route 2: Kimi Delta Attention (KDA) in chunks}
   \centering
   \begin{tikzpicture}[scale=.90,transform shape,every node/.style={font=\scriptsize,align=center},
-    chk/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum width=2.1cm,minimum height=.82cm},
+      chk/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum width=2.1cm,minimum height=.82cm},
     arr/.style={-{Stealth[length=4pt]},thick,themeteal}]
     \node[chk] (c1) at (0,0) {\textbf{Chunk 1}\\parallel GEMMs};
     \node[chk] (c2) at (3.3,0) {\textbf{Chunk 2}\\parallel GEMMs};
@@ -442,9 +459,9 @@
 \begin{frame}{Optional: how Mistral Large 4 almost wasn't DSA}
   \centering
   \begin{tikzpicture}[scale=.84,transform shape,every node/.style={font=\scriptsize,align=center},
-    stage/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
-    warn/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
-    fix/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+      stage/.style={draw=themebluedraw,fill=themebluebg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+      warn/.style={draw=leafreddraw,fill=leafredbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
+      fix/.style={draw=accentdarkdraw,fill=accentdarkbg,rounded corners=3pt,minimum height=1.05cm,minimum width=2.45cm},
     arr/.style={-{Stealth[length=4pt]},thick}]
     \node[stage] (s1) at (0,0) {\textbf{1.\ Initial stack}\\SWA + CLA + YOCO\\$16\times$ less KV};
     \node[warn]  (s2) at (3.1,0) {\textbf{2.\ Agentic trap}\\Perplexity OK,\\SWE-bench drops};
